@@ -920,6 +920,8 @@ export const createApi = ({
                         : []),
                     ...(files.pdfBusy ? ['conversion de PDF'] : []),
                 ],
+                lock: scanner.tasks.lock,
+                unlock: scanner.tasks.unlock,
                 backup: (label) =>
                     backupDatabase(
                         db,

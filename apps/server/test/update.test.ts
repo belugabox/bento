@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApi } from '../src/api';
+import { CompressionQueue } from '../src/library/compression';
 import { BACKUPS_KEPT, backupDatabase } from '../src/update/backup';
 import {
     CHECK_TTL_MS,
@@ -384,6 +385,59 @@ describe('/update routes', () => {
         expect((await busy.json()).message).toMatch(/Scan de « Mangas »/);
 
         expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('lets no task start between the check and the stop', async () => {
+        const { updater } = updaterCalls();
+        const api = createWith({ releases: releases(), updater });
+
+        await api.request('/update', {
+            method: 'POST',
+            headers: { Cookie: admin },
+        });
+
+        // Scan périodique, compression demandée pendant le téléchargement.
+        await expect(ctx.scanner.scan(ctx.library.id)).rejects.toThrow(
+            /redémarrer/,
+        );
+        const compression = new CompressionQueue(
+            ctx.files,
+            silent,
+            () => ({ quality: 90, maxHeight: 2400 }),
+            ctx.scanner.tasks,
+        );
+        expect(() => compression.add(ctx.library.id, ['a.cbz'])).toThrow(
+            /redémarrer/,
+        );
+    });
+
+    it('lifts the lock when the update does not start', async () => {
+        const refusing = new ContainerUpdater(
+            'http://watchtower:8080',
+            'faux',
+            'ghcr.io/belugabox/bento',
+            (async () => new Response(null, { status: 401 })) as typeof fetch,
+        );
+        const api = createWith({ releases: releases(), updater: refusing });
+
+        const response = await api.request('/update', {
+            method: 'POST',
+            headers: { Cookie: admin },
+        });
+
+        expect(response.status).toBe(502);
+        await expect(ctx.scanner.scan(ctx.library.id)).resolves.toMatchObject({
+            errors: [],
+        });
+    });
+
+    it('lifts the lock by itself when Bento was not restarted', async () => {
+        ctx.scanner.tasks.lock(20);
+        expect(() => ctx.scanner.tasks.start('Scan')).toThrow(/redémarrer/);
+
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        ctx.scanner.tasks.start('Scan').finish();
     });
 
     it('restarts after answering, when Bento runs in a container', async () => {

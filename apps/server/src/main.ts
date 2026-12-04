@@ -85,6 +85,8 @@ if (!offline) sheetRefresher.start();
 
 /** Scanne les bibliothèques l'une après l'autre. */
 const scanAll = async (libraryIds: number[]) => {
+    // Mise à jour en cours : Bento va s'arrêter.
+    if (scanner.tasks.locked) return;
     for (const id of libraryIds) {
         await scanner
             .scan(id)
