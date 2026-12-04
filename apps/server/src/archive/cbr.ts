@@ -1,9 +1,17 @@
 import { createExtractorFromFile } from 'node-unrar-js';
-import { access, open, readFile, rename, rm, unlink } from 'node:fs/promises';
+import {
+    access,
+    open,
+    readFile,
+    rename,
+    rm,
+    stat,
+    unlink,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import { imageType } from './archive';
-import { createZipWriter } from './zipIndex';
+import { MAX_ENTRY_BYTES, createZipWriter, entryTooLarge } from './zipIndex';
 
 const ZIP_MAGIC = Buffer.from('PK');
 const RAR_MAGIC = Buffer.from('Rar!');
@@ -70,6 +78,9 @@ const extractRar = async (srcPath: string, destPath: string) => {
             for (const file of extractor.extract().files) {
                 if (file.fileHeader.flags.directory) continue;
                 const name = file.fileHeader.name.replace(/\\/g, '/');
+                if ((await stat(extractedPath)).size > MAX_ENTRY_BYTES) {
+                    throw entryTooLarge(name);
+                }
                 const data = await readFile(extractedPath);
                 // Images déjà compressées : rangées telles quelles.
                 await writer.add(name, data, imageType(name) !== undefined);

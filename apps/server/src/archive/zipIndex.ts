@@ -25,6 +25,18 @@ const FLAG_ENCRYPTED = 0x01;
 /** Bit 3 des flags : CRC et tailles dans un descripteur après les données. */
 const FLAG_DATA_DESCRIPTOR = 0x08;
 
+/**
+ * Taille maximale d'un fichier lu en entier (page, ComicInfo, image d'un
+ * PDF) : au-delà, il est refusé plutôt que chargé en mémoire. Aucune vraie
+ * page n'en approche.
+ */
+export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
+
+export const entryTooLarge = (name: string) =>
+    new Error(
+        `« ${name} » est trop gros (plus de ${MAX_ENTRY_BYTES / 1024 / 1024} Mo)`,
+    );
+
 /** Entrée d'une archive ZIP, lue dans son répertoire central. */
 export type ZipEntry = {
     entryName: string;
@@ -206,6 +218,12 @@ export const readZipEntry = async (
             `« ${entry.entryName} » : compression ${entry.method} non prise en charge`,
         );
     }
+    if (
+        limit === undefined &&
+        Math.max(entry.size, entry.compressedSize) > MAX_ENTRY_BYTES
+    ) {
+        throw entryTooLarge(entry.entryName);
+    }
     const file = await open(fullPath, 'r');
     let data: Buffer;
     try {
@@ -218,7 +236,17 @@ export const readZipEntry = async (
         await file.close();
     }
     if (entry.method === STORED) return data;
-    if (limit === undefined) return inflate(data);
+    if (limit === undefined) {
+        // Taille annoncée fausse (archive piégée) : arrêté à la limite.
+        return inflate(data, { maxOutputLength: MAX_ENTRY_BYTES }).catch(
+            (error: unknown) => {
+                if (error instanceof RangeError) {
+                    throw entryTooLarge(entry.entryName);
+                }
+                throw error;
+            },
+        );
+    }
     // Données coupées : décompresser ce qui est là, sans attendre la fin.
     const start = await inflate(data, { finishFlush: constants.Z_SYNC_FLUSH });
     return start.subarray(0, limit);

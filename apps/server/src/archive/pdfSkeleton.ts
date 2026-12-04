@@ -1,16 +1,22 @@
 import type { FileHandle } from 'node:fs/promises';
 
+import { MAX_ENTRY_BYTES, entryTooLarge } from './zipIndex';
+
 /**
  * PDF allégé pour pdf-lib, qui charge et recopie tout le fichier : chaque
- * grosse image y est remplacée par un repère, et lue sur le disque au moment
- * de sa page (un PDF de 2 Go ne passe jamais en entier en mémoire). pdf-lib
- * lit les objets dans l'ordre, sans les positions de la table xref : les
- * déplacer ne le gêne pas.
+ * gros flux (image, police, contenu…) y est remplacé par un repère, et une
+ * image est lue sur le disque au moment de sa page (un PDF de 2 Go ne passe
+ * jamais en entier en mémoire). Seuls les flux que pdf-lib lit lui-même
+ * (objets compressés, table xref) restent. pdf-lib lit les objets dans
+ * l'ordre, sans les positions de la table xref : les déplacer ne le gêne
+ * pas.
  */
 
 const MARKER = 'BENTO-IMAGE:';
-// Plus petites, les images restent dans le squelette.
+// Plus petits, les flux restent dans le squelette.
 const LARGE_STREAM = 64 * 1024;
+// Squelette plus gros : PDF refusé (ce ne sont pas des scans).
+const MAX_SKELETON_BYTES = 64 * 1024 * 1024;
 // Morceaux lus pour chercher un mot dans le fichier.
 const SEARCH_CHUNK = 1024 * 1024;
 // Début de l'objet cherché avant « stream » (son dictionnaire).
@@ -63,16 +69,25 @@ export const pdfSkeleton = async (file: FileHandle): Promise<PdfSkeleton> => {
 
     /**
      * Fin des données d'un flux : d'après sa longueur quand elle est écrite
-     * dans le dictionnaire et suivie de « endstream », sinon au premier
-     * « endstream » (comme pdf-lib), fin de ligne retirée.
+     * dans le dictionnaire et suivie de « endstream », sinon (longueur dans
+     * un autre objet) au premier « endstream » suivi de « endobj » : ces
+     * octets peuvent se trouver par hasard dans une image, pas les deux mots
+     * à la suite. Fin de ligne retirée.
      */
     const endOf = async (start: number, length: number | undefined) => {
         if (length !== undefined) {
             const after = (await readAt(start + length, 32)).toString('latin1');
             if (/^\s*endstream/.test(after)) return start + length;
         }
-        const found = await indexOf(ENDSTREAM, start);
-        if (found < 0) return -1;
+        let found = start - 1;
+        do {
+            found = await indexOf(ENDSTREAM, found + 1);
+            if (found < 0) return -1;
+        } while (
+            !/^\s*endobj/.test(
+                (await readAt(found + ENDSTREAM.length, 32)).toString('latin1'),
+            )
+        );
         // Les deux octets avant « endstream » (moins, au début des données).
         const from = Math.max(start, found - 2);
         const before = await readAt(from, found - from);
@@ -88,6 +103,17 @@ export const pdfSkeleton = async (file: FileHandle): Promise<PdfSkeleton> => {
     const ranges: { offset: number; length: number }[] = [];
     // Octets du fichier déjà recopiés dans le squelette.
     let copied = 0;
+    let skeletonSize = 0;
+    /** Octets du fichier jusqu'à `end`, gardés dans le squelette. */
+    const keep = async (end: number) => {
+        skeletonSize += end - copied;
+        if (skeletonSize > MAX_SKELETON_BYTES) {
+            throw new Error(
+                'PDF trop complexe : ce ne sont pas que des pages scannées',
+            );
+        }
+        return readAt(copied, end - copied);
+    };
     for (let position = 0; ;) {
         const keyword = await indexOf(STREAM, position);
         if (keyword < 0) break;
@@ -129,11 +155,11 @@ export const pdfSkeleton = async (file: FileHandle): Promise<PdfSkeleton> => {
         position = end;
         if (
             end - start <= LARGE_STREAM ||
-            !/\/Subtype\s*\/Image\b/.test(dict)
+            /\/Type\s*\/(ObjStm|XRef)\b/.test(dict)
         ) {
             continue;
         }
-        const kept = await readAt(copied, start - copied);
+        const kept = await keep(start);
         const marker = Buffer.from(`${MARKER}${ranges.length}`, 'latin1');
         if (direct) {
             // Longueur du repère, à la même place (espaces en plus) : pdf-lib
@@ -150,7 +176,7 @@ export const pdfSkeleton = async (file: FileHandle): Promise<PdfSkeleton> => {
         ranges.push({ offset: start, length: end - start });
         copied = end;
     }
-    parts.push(await readAt(copied, size - copied));
+    parts.push(await keep(size));
 
     return {
         bytes: Buffer.concat(parts),
@@ -159,7 +185,12 @@ export const pdfSkeleton = async (file: FileHandle): Promise<PdfSkeleton> => {
                 const text = Buffer.from(contents).toString('latin1');
                 if (text.startsWith(MARKER)) {
                     const range = ranges[Number(text.slice(MARKER.length))];
-                    if (range) return readAt(range.offset, range.length);
+                    if (range) {
+                        if (range.length > MAX_ENTRY_BYTES) {
+                            throw entryTooLarge('image du PDF');
+                        }
+                        return readAt(range.offset, range.length);
+                    }
                 }
             }
             return Buffer.from(contents);

@@ -97,7 +97,11 @@ describe('PDF drafts', () => {
 
     it('reads large pages from the disk, whatever their length or line ends', async () => {
         const images = await Promise.all([
-            heavyJpeg(),
+            // « endstream » dans les octets de l'image (après sa fin, que
+            // les lecteurs ignorent) : ce n'est pas la fin du flux.
+            heavyJpeg().then((jpeg) =>
+                Buffer.concat([jpeg, Buffer.from('\nendstream\n1 0 R')]),
+            ),
             heavyJpeg(),
             heavyJpeg(),
         ]);

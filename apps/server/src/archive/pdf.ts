@@ -14,7 +14,7 @@ import {
 import sharp from 'sharp';
 
 import { pdfSkeleton } from './pdfSkeleton';
-import { createZipWriter } from './zipIndex';
+import { MAX_ENTRY_BYTES, createZipWriter, entryTooLarge } from './zipIndex';
 
 // Pages réencodées (rotation, CMYK, image non JPEG).
 const QUALITY = 90;
@@ -140,8 +140,23 @@ const pageJpeg = async (
         width &&
         height
     ) {
-        const pixels = inflateSync(await contentsOf(stream.contents));
-        if (pixels.length < width * height * channels) return undefined;
+        const expected = width * height * channels;
+        if (expected > MAX_ENTRY_BYTES) throw entryTooLarge('image du PDF');
+        // Un petit flux peut se décompresser en des centaines de Mo : pas
+        // plus que l'image annoncée (et un peu de marge).
+        const data = await contentsOf(stream.contents);
+        let pixels: Buffer;
+        try {
+            pixels = inflateSync(data, {
+                maxOutputLength: expected + 64 * 1024,
+            });
+        } catch (error) {
+            if (error instanceof RangeError) {
+                throw entryTooLarge('image du PDF');
+            }
+            throw error;
+        }
+        if (pixels.length < expected) return undefined;
         return sharp(pixels.subarray(0, width * height * channels), {
             raw: { width, height, channels },
         })

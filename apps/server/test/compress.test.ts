@@ -1,11 +1,19 @@
 import AdmZip from 'adm-zip';
 import { randomBytes } from 'node:crypto';
-import { copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import {
+    copyFile,
+    mkdir,
+    readFile,
+    readdir,
+    stat,
+    writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApi } from '../src/api';
+import { compressArchive } from '../src/archive/compress';
 import { listSeries } from '../src/library/catalog';
 import { CompressionQueue } from '../src/library/compression';
 import { DEFAULT_SOURCE_PRIORITY } from '../src/metadata/sourceLink';
@@ -203,6 +211,27 @@ describe('compression', () => {
         expect(await readdir(path.dirname(fullPath))).toEqual([
             'Gantz T01.cbz',
         ]);
+    });
+
+    it('first finishes a copy cut short by a stop of the server', async () => {
+        // Tome à moitié réécrit, sa version complète restée à côté.
+        const fullPath = await writeHeavyCbz('_draft/Gantz T01.cbz');
+        const pending = path.join(
+            path.dirname(fullPath),
+            '.Gantz T01.cbz.bento-replace',
+        );
+        await copyFile(fullPath, pending);
+        const complete = await readFile(fullPath);
+        await writeFile(fullPath, complete.subarray(0, 1000));
+
+        await compressArchive(fullPath, { quality: 90, maxHeight: 2400 });
+
+        expect(await readdir(path.dirname(fullPath))).toEqual([
+            'Gantz T01.cbz',
+        ]);
+        expect(
+            new AdmZip(fullPath).getEntries().map((e) => e.entryName),
+        ).toEqual(['01.jpg', '02.jpg', 'ComicInfo.xml']);
     });
 
     it('leaves a file alone when it would not get smaller', async () => {

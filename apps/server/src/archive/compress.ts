@@ -109,7 +109,7 @@ const sampleOf = <T>(items: T[], count: number) =>
 /** Taille d'un fichier et de ses images (lue dans son répertoire). */
 const sizesOf = async (fullPath: string) => {
     const { size } = await stat(fullPath);
-    const pages = pageEntries(await readArchive(fullPath));
+    const pages = pageEntries(await readArchive(fullPath, MAX_IN_MEMORY));
     return {
         size,
         pages,
@@ -220,6 +220,7 @@ const compressPages = async (
     fullPath: string,
     options: CompressionOptions,
 ): Promise<CompressionResult> => {
+    await resumeReplace(fullPath);
     const original = await stat(fullPath);
     const originalSize = original.size;
     // Déjà compressé ainsi : rien à gagner, et la qualité baisserait.
@@ -301,9 +302,22 @@ const compressPages = async (
 };
 
 /**
+ * Version compressée complète, gardée le temps de la recopier dans le tome
+ * (voir `replaceWith`) : si le serveur s'arrête pendant la copie, elle
+ * reste là, et la prochaine compression du tome finit la copie.
+ */
+const pendingPathOf = (fullPath: string) =>
+    path.join(
+        path.dirname(fullPath),
+        `.${path.basename(fullPath)}.bento-replace`,
+    );
+
+/**
  * Remplace le tome par sa version compressée. Un fichier du serveur est
- * remplacé d'un coup (`rename`) ; celui d'un autre propriétaire (volume
- * Docker) est réécrit sur place, par morceaux, pour garder son propriétaire.
+ * remplacé d'un coup (`rename`). Celui d'un autre propriétaire (volume
+ * Docker) est réécrit sur place, par morceaux, pour garder son propriétaire ;
+ * la version complète reste sur le disque jusqu'à la fin : si la copie
+ * échoue, elle prend la place du tome (sans son propriétaire, mais entière).
  */
 const replaceWith = async (
     fullPath: string,
@@ -318,35 +332,66 @@ const replaceWith = async (
         await rename(tempPath, fullPath);
         return;
     }
-    const source = await open(tempPath, 'r');
-    const target = await open(fullPath, 'r+');
+    const pendingPath = pendingPathOf(fullPath);
+    await rename(tempPath, pendingPath);
+    await finishReplace(fullPath, pendingPath);
+};
+
+/** Recopie la version complète dans le tome, puis la supprime. */
+const finishReplace = async (fullPath: string, pendingPath: string) => {
     try {
-        const chunk = Buffer.alloc(COPY_CHUNK);
-        let position = 0;
-        for (;;) {
-            const { bytesRead } = await source.read(
-                chunk,
-                0,
-                COPY_CHUNK,
-                position,
-            );
-            if (bytesRead === 0) break;
-            let written = 0;
-            while (written < bytesRead) {
-                const { bytesWritten } = await target.write(
+        await copyInto(pendingPath, fullPath);
+    } catch (error) {
+        await rename(pendingPath, fullPath).catch(() => {});
+        throw error;
+    }
+    await rm(pendingPath, { force: true });
+};
+
+/**
+ * Copie interrompue (serveur arrêté) : le tome est à moitié réécrit, mais
+ * sa version complète est restée à côté. Fait avant toute autre chose.
+ */
+const resumeReplace = async (fullPath: string) => {
+    const pendingPath = pendingPathOf(fullPath);
+    if (await stat(pendingPath).catch(() => undefined)) {
+        await finishReplace(fullPath, pendingPath);
+    }
+};
+
+const copyInto = async (sourcePath: string, targetPath: string) => {
+    const source = await open(sourcePath, 'r');
+    try {
+        const target = await open(targetPath, 'r+');
+        try {
+            const chunk = Buffer.alloc(COPY_CHUNK);
+            let position = 0;
+            for (;;) {
+                const { bytesRead } = await source.read(
                     chunk,
-                    written,
-                    bytesRead - written,
-                    position + written,
+                    0,
+                    COPY_CHUNK,
+                    position,
                 );
-                written += bytesWritten;
+                if (bytesRead === 0) break;
+                let written = 0;
+                while (written < bytesRead) {
+                    const { bytesWritten } = await target.write(
+                        chunk,
+                        written,
+                        bytesRead - written,
+                        position + written,
+                    );
+                    written += bytesWritten;
+                }
+                position += bytesRead;
             }
-            position += bytesRead;
+            await target.truncate(position);
+            await target.sync();
+        } finally {
+            await target.close();
         }
-        await target.truncate(position);
-        await target.sync();
     } finally {
         await source.close();
-        await target.close();
     }
 };

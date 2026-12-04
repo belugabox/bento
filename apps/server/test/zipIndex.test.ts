@@ -5,7 +5,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { readArchive } from '../src/archive/archive';
-import { createZipWriter, readZipComment } from '../src/archive/zipIndex';
+import {
+    MAX_ENTRY_BYTES,
+    createZipWriter,
+    readZipComment,
+    readZipEntries,
+    readZipEntry,
+} from '../src/archive/zipIndex';
 
 // Archive « en flux » : bit 3 et descripteurs après les données.
 const STREAMED_ZIP = Buffer.from(
@@ -112,6 +118,31 @@ describe('readArchive', () => {
         await expect(readArchive(file)).rejects.toThrow(
             'archive ZIP incomplète',
         );
+    });
+});
+
+describe('readZipEntry', () => {
+    it('refuses an entry too large to be loaded', async () => {
+        const file = path.join(dir, 'T01.cbz');
+        const writer = await createZipWriter(file);
+        await writer.add('001.jpg', Buffer.from('page'), true);
+        await writer.finish();
+        await writer.close();
+        const [entry] = await readZipEntries(file);
+
+        await expect(
+            readZipEntry(file, { ...entry!, size: MAX_ENTRY_BYTES + 1 }),
+        ).rejects.toThrow('« 001.jpg » est trop gros');
+        // Le début d'une image (ses dimensions) reste lisible.
+        expect(
+            (
+                await readZipEntry(
+                    file,
+                    { ...entry!, size: MAX_ENTRY_BYTES + 1 },
+                    2,
+                )
+            ).toString(),
+        ).toBe('pa');
     });
 });
 
