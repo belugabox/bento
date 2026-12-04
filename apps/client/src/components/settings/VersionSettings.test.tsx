@@ -19,7 +19,8 @@ const STATUS = {
     ],
     imageReady: true,
     checkedAt: 0,
-    updater: true,
+    updater: { state: 'ready' } as
+        { state: 'ready' | 'missing' } | { state: 'failed'; message: string },
     restart: true,
     busy: [] as string[],
 };
@@ -95,7 +96,15 @@ describe('VersionSettings', () => {
 
     it('cannot install without the updater, while a task runs, or before the image is built', async () => {
         for (const status of [
-            { ...STATUS, updater: false },
+            { ...STATUS, updater: { state: 'missing' as const } },
+            {
+                ...STATUS,
+                updater: {
+                    state: 'failed' as const,
+                    message:
+                        'Le service de mise à jour refuse le jeton (UPDATER_TOKEN)',
+                },
+            },
             { ...STATUS, busy: ['Scan de « Mangas »'] },
             { ...STATUS, imageReady: false },
         ]) {
@@ -132,6 +141,28 @@ describe('VersionSettings', () => {
         );
 
         expect(screen.getByRole('heading', { name: '1.1.0' })).toBeTruthy();
+    });
+
+    it('tells whether installing from Bento works, even when up to date', async () => {
+        serve({ ...STATUS, releases: [] });
+        const { unmount } = open();
+        expect(
+            await screen.findByText('Installation depuis Bento : prête'),
+        ).toBeTruthy();
+        unmount();
+
+        vi.restoreAllMocks();
+        serve({
+            ...STATUS,
+            releases: [],
+            updater: {
+                state: 'failed',
+                message:
+                    'Le service de mise à jour refuse le jeton (UPDATER_TOKEN)',
+            },
+        });
+        open();
+        expect(await screen.findByText(/refuse le jeton/)).toBeTruthy();
     });
 
     it('says when Bento is up to date', async () => {

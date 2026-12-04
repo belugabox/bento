@@ -275,4 +275,4 @@ services:
 
 Le jeton (`BENTO_UPDATER_TOKEN` dans le `.env` du compose) : une longue chaîne au hasard, par exemple `openssl rand -hex 32`.
 
-Sans service de mise à jour, l'onglet signale quand même les nouvelles versions ; « Redémarrer » marche dans tout conteneur (Docker relance Bento grâce à `restart:`). En cas de problème après une mise à jour : arrêter Bento, remettre la copie de `/config/backups` à la place de `/config/bento.db` (sans les fichiers `-wal` et `-shm`) et revenir à l'image de la version précédente (`:1.2.3`).
+L'onglet indique si l'installation depuis Bento est prête : à chaque ouverture, Bento envoie au service une demande pour une image qu'aucun conteneur n'utilise (sans effet), et dit ce qui ne va pas (service injoignable, jeton refusé). Sans service de mise à jour, l'onglet signale quand même les nouvelles versions ; « Redémarrer » marche dans tout conteneur (Docker relance Bento grâce à `restart:`). En cas de problème après une mise à jour : arrêter Bento, remettre la copie de `/config/backups` à la place de `/config/bento.db` (sans les fichiers `-wal` et `-shm`) et revenir à l'image de la version précédente (`:1.2.3`).
