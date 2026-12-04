@@ -6,6 +6,8 @@ import { Reader } from './Reader';
 import { exitFullscreen } from './fullscreen';
 import { type ReadingMode, readingModeLabel } from './navigation';
 
+const PREVIEW_Z_INDEX = 150;
+
 /**
  * Aperçu d'un tome dans le lecteur, par-dessus la page (l'éditeur garde ses
  * modifications) : pour essayer un mode de lecture avant de le choisir.
@@ -49,8 +51,11 @@ export const ReaderPreview = ({
             <Box
                 pos="fixed"
                 inset={0}
-                // Sous les menus du lecteur (300), au-dessus de la page.
-                style={{ zIndex: 250, overflow: 'auto' }}
+                // Au-dessus de la page, de son en-tête et de la barre
+                // d'onglets (100), sous les fenêtres (200 : planche des
+                // pages) et les menus (300) du lecteur. À 250, la planche
+                // s'ouvrait derrière, invisible, et bloquait les flèches.
+                style={{ zIndex: PREVIEW_Z_INDEX, overflow: 'auto' }}
                 role="dialog"
                 aria-label={`Aperçu : ${title}`}
             >
