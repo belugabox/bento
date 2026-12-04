@@ -1,0 +1,40 @@
+name: Release
+
+# Versions de Bento : release-please tient à jour une PR « release X.Y.Z »
+# (numéro dans les package.json, CHANGELOG.md) d'après les commits feat et
+# fix de main. La fusionner publie la version : tag, release GitHub, puis
+# l'image `:X.Y.Z` et `:latest` (docker-publish.yml, appelé ici : un tag
+# créé avec GITHUB_TOKEN ne lance aucun workflow).
+on:
+    push:
+        branches: ['main']
+
+permissions: {}
+
+jobs:
+    release-please:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            pull-requests: write
+            issues: write
+        outputs:
+            release_created: ${{ steps.release.outputs.release_created }}
+            version: ${{ steps.release.outputs.version }}
+        steps:
+            - id: release
+              uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+              with:
+                  config-file: release-please-config.json
+                  manifest-file: .release-please-manifest.json
+
+    image:
+        needs: release-please
+        if: ${{ needs.release-please.outputs.release_created == 'true' }}
+        permissions:
+            contents: read
+            packages: write
+            id-token: write
+        uses: ./.github/workflows/docker-publish.yml
+        with:
+            version: ${{ needs.release-please.outputs.version }}
