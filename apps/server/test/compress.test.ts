@@ -1,6 +1,6 @@
 import AdmZip from 'adm-zip';
 import { randomBytes } from 'node:crypto';
-import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -199,6 +199,10 @@ describe('compression', () => {
         expect(zip.readAsText('ComicInfo.xml')).toContain(
             '<Series>Gantz</Series>',
         );
+        // Écrit à côté, puis plus de fichier temporaire.
+        expect(await readdir(path.dirname(fullPath))).toEqual([
+            'Gantz T01.cbz',
+        ]);
     });
 
     it('leaves a file alone when it would not get smaller', async () => {
@@ -214,6 +218,9 @@ describe('compression', () => {
             compressedSize: before.size,
         });
         expect((await stat(fullPath)).mtimeMs).toBe(before.mtimeMs);
+        expect(await readdir(path.dirname(fullPath))).toEqual([
+            'Spirale T01.cbz',
+        ]);
     });
 
     it('rescans a published volume', async () => {

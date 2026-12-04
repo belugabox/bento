@@ -1,12 +1,11 @@
-import AdmZip from 'adm-zip';
-import { stat, writeFile } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { chmod, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { openArchive, pageEntries, readArchive } from './archive';
+import { pageEntries, readArchive } from './archive';
 import { withFileLock } from './fileLock';
 import { readImage } from './image';
-import { clearDescriptorFlags } from './write';
-import { readZipComment } from './zipIndex';
+import { createZipWriter, readZipComment } from './zipIndex';
 
 /**
  * Réglages de la compression (réglables par l'admin) : qualité JPEG et
@@ -15,10 +14,13 @@ import { readZipComment } from './zipIndex';
  */
 export type CompressionOptions = { quality: number; maxHeight: number | null };
 
-// Pages traitées en même temps.
-const PARALLEL_PAGES = 4;
-// Méthode ZIP « stocké » (sans compression).
-const STORED = 0;
+// Pages traitées en même temps (une page de webtoon décodée peut peser
+// plus de 100 Mo).
+const PARALLEL_PAGES = 2;
+// Au-delà, une archive abîmée (lue en entier par AdmZip) n'est pas compressée.
+const MAX_IN_MEMORY = 300 * 1024 * 1024;
+// Morceaux recopiés à la fois dans le tome (voir `replaceWith`).
+const COPY_CHUNK = 8 * 1024 * 1024;
 // Pages compressées pour estimer le gain d'un tome.
 const SAMPLE_PAGES = 8;
 // Tomes échantillonnés pour estimer une série (début, milieu, fin) : ceux
@@ -218,61 +220,133 @@ const compressPages = async (
     fullPath: string,
     options: CompressionOptions,
 ): Promise<CompressionResult> => {
-    const { size: originalSize } = await stat(fullPath);
+    const original = await stat(fullPath);
+    const originalSize = original.size;
     // Déjà compressé ainsi : rien à gagner, et la qualité baisserait.
     if (await alreadyCompressed(fullPath, options)) {
         return { originalSize, compressedSize: originalSize };
     }
-    const zip = await openArchive(fullPath);
-    const pages = new Set(
-        pageEntries(zip.getEntries()).map((entry) => entry.entryName),
+    const entries = (await readArchive(fullPath, MAX_IN_MEMORY)).filter(
+        (entry) => !entry.isDirectory,
     );
-    const names = new Set(zip.getEntries().map((entry) => entry.entryName));
-    const entries = zip.getEntries().filter((entry) => !entry.isDirectory);
-    const output = new AdmZip();
-    let changed = 0;
-    // Quelques pages à la fois : plus rapide, sans tout garder en mémoire.
-    for (let start = 0; start < entries.length; start += PARALLEL_PAGES) {
-        const batch = entries.slice(start, start + PARALLEL_PAGES);
-        const results = await Promise.all(
-            batch.map(async (entry) => {
-                const data = entry.getData();
-                return {
-                    entry,
-                    data,
-                    compressed: pages.has(entry.entryName)
-                        ? await recompress(data, entry.entryName, options)
-                        : null,
-                };
-            }),
-        );
-        for (const { entry, data, compressed } of results) {
-            let name = entry.entryName;
-            let content = data;
-            const renamed = jpegName(name);
-            // « 01.png » et « 01.jpg » dans la même archive : ne rien écraser.
-            if (compressed && (renamed === name || !names.has(renamed))) {
-                name = renamed;
-                names.add(renamed);
-                content = compressed;
-                changed++;
+    const pages = new Set(pageEntries(entries).map((entry) => entry.entryName));
+    const names = new Set(entries.map((entry) => entry.entryName));
+    // À côté du tome (même disque), ignoré par le scan (pas un .cbz).
+    const tempPath = path.join(
+        path.dirname(fullPath),
+        `.${path.basename(fullPath)}.bento-tmp`,
+    );
+    try {
+        const output = await createZipWriter(tempPath);
+        let changed = 0;
+        let compressedSize: number;
+        try {
+            // Quelques pages à la fois, écrites aussitôt : la mémoire ne
+            // dépend pas de la taille du tome.
+            for (
+                let start = 0;
+                start < entries.length;
+                start += PARALLEL_PAGES
+            ) {
+                const batch = entries.slice(start, start + PARALLEL_PAGES);
+                const results = await Promise.all(
+                    batch.map(async (entry) => {
+                        const data = await entry.getData();
+                        return {
+                            entry,
+                            data,
+                            compressed: pages.has(entry.entryName)
+                                ? await recompress(
+                                      data,
+                                      entry.entryName,
+                                      options,
+                                  )
+                                : null,
+                        };
+                    }),
+                );
+                for (const { entry, data, compressed } of results) {
+                    let name = entry.entryName;
+                    let content = data;
+                    const renamed = jpegName(name);
+                    // « 01.png » et « 01.jpg » dans la même archive : ne rien écraser.
+                    if (
+                        compressed &&
+                        (renamed === name || !names.has(renamed))
+                    ) {
+                        name = renamed;
+                        names.add(renamed);
+                        content = compressed;
+                        changed++;
+                    }
+                    // Images déjà compressées : rangées telles quelles (sans deflate).
+                    await output.add(name, content, pages.has(entry.entryName));
+                }
             }
-            output.addFile(name, content);
-            // Images déjà compressées : rangées telles quelles (sans deflate).
-            if (pages.has(entry.entryName)) {
-                output.getEntry(name)!.header.method = STORED;
-            }
+            if (changed === 0)
+                return { originalSize, compressedSize: originalSize };
+            // Réglages utilisés, gardés dans l'archive (estimations suivantes).
+            compressedSize = await output.finish(markOf(options));
+        } finally {
+            await output.close();
         }
+        if (compressedSize >= originalSize) {
+            return { originalSize, compressedSize: originalSize };
+        }
+        await replaceWith(fullPath, tempPath, original);
+        return { originalSize, compressedSize };
+    } finally {
+        await rm(tempPath, { force: true });
     }
-    if (changed === 0) return { originalSize, compressedSize: originalSize };
-    clearDescriptorFlags(output);
-    // Réglages utilisés, gardés dans l'archive (estimations suivantes).
-    output.addZipComment(markOf(options));
-    const buffer = output.toBuffer();
-    if (buffer.length >= originalSize) {
-        return { originalSize, compressedSize: originalSize };
+};
+
+/**
+ * Remplace le tome par sa version compressée. Un fichier du serveur est
+ * remplacé d'un coup (`rename`) ; celui d'un autre propriétaire (volume
+ * Docker) est réécrit sur place, par morceaux, pour garder son propriétaire.
+ */
+const replaceWith = async (
+    fullPath: string,
+    tempPath: string,
+    original: Stats,
+) => {
+    if (
+        process.getuid?.() === original.uid &&
+        process.getgid?.() === original.gid
+    ) {
+        await chmod(tempPath, original.mode & 0o7777);
+        await rename(tempPath, fullPath);
+        return;
     }
-    // Écrit sur place : le fichier garde son propriétaire (volume Docker).
-    await writeFile(fullPath, buffer);
-    return { originalSize, compressedSize: buffer.length };
+    const source = await open(tempPath, 'r');
+    const target = await open(fullPath, 'r+');
+    try {
+        const chunk = Buffer.alloc(COPY_CHUNK);
+        let position = 0;
+        for (;;) {
+            const { bytesRead } = await source.read(
+                chunk,
+                0,
+                COPY_CHUNK,
+                position,
+            );
+            if (bytesRead === 0) break;
+            let written = 0;
+            while (written < bytesRead) {
+                const { bytesWritten } = await target.write(
+                    chunk,
+                    written,
+                    bytesRead - written,
+                    position + written,
+                );
+                written += bytesWritten;
+            }
+            position += bytesRead;
+        }
+        await target.truncate(position);
+        await target.sync();
+    } finally {
+        await source.close();
+        await target.close();
+    }
 };

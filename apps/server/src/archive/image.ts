@@ -1,5 +1,10 @@
 import sharp from 'sharp';
 
+// Deux fils par image : plusieurs images traitées en même temps (pages
+// compressées, réduites, couvertures) n'occupent pas tous les cœurs, et le
+// serveur (et ses voisins) reste réactif.
+sharp.concurrency(2);
+
 /**
  * Image lue avec sharp, en tolérant les défauts sans gravité (octets en trop
  * dans un JPEG…), que les liseuses ignorent aussi. Une image tronquée ou

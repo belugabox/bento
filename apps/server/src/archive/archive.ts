@@ -136,10 +136,13 @@ export type ArchiveEntry = {
  * Entrées d'une archive, sans la charger : seul son répertoire est lu, puis
  * chaque entrée à la demande. Une archive inhabituelle ou abîmée passe par
  * AdmZip (`openArchive`), qui la lit en entier, la répare au besoin ou dit
- * pourquoi elle est illisible.
+ * pourquoi elle est illisible. Avec `maxInMemory`, une archive plus grande
+ * que cela est refusée plutôt que chargée (un tome de 2 Go chargé en entier
+ * a fait tomber la prod).
  */
 export const readArchive = async (
     fullPath: string,
+    maxInMemory?: number,
 ): Promise<ArchiveEntry[]> => {
     const entries = await readZipEntries(fullPath).catch(() => undefined);
     if (
@@ -153,6 +156,14 @@ export const readArchive = async (
             getData: () => readZipEntry(fullPath, entry),
             getStart: (bytes) => readZipEntry(fullPath, entry, bytes),
         }));
+    }
+    if (
+        maxInMemory !== undefined &&
+        (await stat(fullPath)).size > maxInMemory
+    ) {
+        throw unprocessable(
+            'Archive abîmée ou inhabituelle, trop grande pour être chargée en mémoire',
+        );
     }
     return (await openArchive(fullPath)).getEntries().map((entry) => ({
         entryName: entry.entryName,

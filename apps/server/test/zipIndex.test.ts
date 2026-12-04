@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { readArchive } from '../src/archive/archive';
+import { createZipWriter, readZipComment } from '../src/archive/zipIndex';
 
 // Archive « en flux » : bit 3 et descripteurs après les données.
 const STREAMED_ZIP = Buffer.from(
@@ -111,5 +112,40 @@ describe('readArchive', () => {
         await expect(readArchive(file)).rejects.toThrow(
             'archive ZIP incomplète',
         );
+    });
+});
+
+describe('createZipWriter', () => {
+    it('writes an archive read back by Bento and by AdmZip', async () => {
+        const file = path.join(dir, 'T01.cbz');
+        const writer = await createZipWriter(file);
+        await writer.add('Été/001.jpg', Buffer.from('a'.repeat(5000)), true);
+        await writer.add('ComicInfo.xml', Buffer.from('b'.repeat(5000)));
+        await writer.add('court.txt', Buffer.from('c'));
+        const size = await writer.finish('bento:compressed q=90 h=2400');
+        await writer.close();
+
+        expect(size).toBe((await readFile(file)).length);
+        expect(await contentsOf(file)).toEqual({
+            'Été/001.jpg': 'a'.repeat(5000),
+            'ComicInfo.xml': 'b'.repeat(5000),
+            'court.txt': 'c',
+        });
+        expect(await readZipComment(file)).toBe('bento:compressed q=90 h=2400');
+        const zip = new AdmZip(file);
+        // Page rangée telle quelle, ComicInfo en deflate, texte trop court
+        // pour y gagner.
+        expect(zip.getEntries().map((e) => e.header.method)).toEqual([0, 8, 0]);
+        expect(zip.readAsText('Été/001.jpg')).toBe('a'.repeat(5000));
+        expect(zip.getZipComment()).toBe('bento:compressed q=90 h=2400');
+    });
+
+    it('refuses to load a damaged archive larger than allowed', async () => {
+        const file = path.join(dir, 'T01.cbz');
+        await writeFile(file, DAMAGED_ZIP);
+
+        await expect(readArchive(file, 10)).rejects.toThrow(/trop grande/);
+        // Sans limite, elle est réparée et lue.
+        expect(Object.keys(await contentsOf(file))).toHaveLength(2);
     });
 });
