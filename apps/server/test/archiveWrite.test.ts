@@ -5,9 +5,15 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { openArchive, readArchive } from '../src/archive/archive';
-import { convertCbrToCbz, isCbr, isRarArchive } from '../src/archive/cbr';
+import {
+    convertCbrToCbz,
+    isCbr,
+    isRarArchive,
+    repairRarCbz,
+} from '../src/archive/cbr';
 import { readComicInfo } from '../src/archive/comicInfo';
 import { buildComicInfoXml, updateComicInfo } from '../src/archive/write';
+import { rarArchive } from './rar';
 
 // Archive créée « en flux » (Python, sortie non positionnable) : chaque
 // entrée a le bit 3 et un descripteur après ses données.
@@ -217,6 +223,53 @@ describe('CBR', () => {
 
         expect(cbz).toBe(path.join(dir, 'Tome 14.cbz'));
         expect(await readdir(dir)).toEqual(['Tome 14.cbz']);
+    });
+
+    it('converts a RAR archive, file after file, then removes the .cbr', async () => {
+        const cbr = path.join(dir, 'Tome 16.cbr');
+        await writeFile(
+            cbr,
+            rarArchive([
+                { name: 'Été/001.jpg', data: Buffer.from('page un') },
+                { name: 'Été/002.jpg', data: Buffer.from('page deux') },
+                { name: 'ComicInfo.xml', data: Buffer.from('x'.repeat(500)) },
+            ]),
+        );
+
+        const cbz = await convertCbrToCbz(cbr);
+
+        // Ni le .cbr, ni de fichier extrait ou temporaire.
+        expect(await readdir(dir)).toEqual(['Tome 16.cbz']);
+        const zip = new AdmZip(cbz);
+        expect(
+            zip.getEntries().map((e) => [e.entryName, e.header.method]),
+        ).toEqual([
+            ['Été/001.jpg', 0],
+            ['Été/002.jpg', 0],
+            ['ComicInfo.xml', 8],
+        ]);
+        expect(zip.readAsText('Été/002.jpg')).toBe('page deux');
+    });
+
+    it('rewrites as a ZIP a .cbz that holds a RAR archive', async () => {
+        const cbz = path.join(dir, 'Tome 17.cbz');
+        await writeFile(
+            cbz,
+            rarArchive([{ name: '001.jpg', data: Buffer.from('page') }]),
+        );
+
+        await repairRarCbz(cbz);
+
+        expect(await readdir(dir)).toEqual(['Tome 17.cbz']);
+        expect(new AdmZip(cbz).readAsText('001.jpg')).toBe('page');
+    });
+
+    it('keeps an empty RAR archive', async () => {
+        const cbr = path.join(dir, 'Tome 18.cbr');
+        await writeFile(cbr, rarArchive([]));
+
+        await expect(convertCbrToCbz(cbr)).rejects.toThrow('archive vide');
+        expect(await readdir(dir)).toEqual(['Tome 18.cbr']);
     });
 
     it('never overwrites an existing .cbz, and keeps an invalid .cbr', async () => {

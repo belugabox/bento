@@ -38,6 +38,9 @@ COPY --from=build /build/apps/server/drizzle ./apps/server/drizzle/
 
 EXPOSE 3001
 ENV DATA_PATH=/config
+# Moins d'arènes malloc : avec sharp, la glibc garde sinon beaucoup de
+# mémoire fragmentée au lieu de la rendre au système.
+ENV MALLOC_ARENA_MAX=2
 
 # Utilisateur non privilégié (fourni par l'image node)
 RUN mkdir -p /config && chown -R node:node /app /config

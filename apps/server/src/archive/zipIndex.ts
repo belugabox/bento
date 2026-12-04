@@ -1,8 +1,15 @@
 import { type FileHandle, open } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { constants, crc32, deflateRawSync, inflateRaw } from 'node:zlib';
+import {
+    constants,
+    crc32,
+    deflateRaw,
+    deflateRawSync,
+    inflateRaw,
+} from 'node:zlib';
 
 const inflate = promisify(inflateRaw);
+const deflate = promisify(deflateRaw);
 
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
@@ -17,6 +24,18 @@ const DEFLATED = 8;
 const FLAG_ENCRYPTED = 0x01;
 /** Bit 3 des flags : CRC et tailles dans un descripteur après les données. */
 const FLAG_DATA_DESCRIPTOR = 0x08;
+
+/**
+ * Taille maximale d'un fichier lu en entier (page, ComicInfo, image d'un
+ * PDF) : au-delà, il est refusé plutôt que chargé en mémoire. Aucune vraie
+ * page n'en approche.
+ */
+export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
+
+export const entryTooLarge = (name: string) =>
+    new Error(
+        `« ${name} » est trop gros (plus de ${MAX_ENTRY_BYTES / 1024 / 1024} Mo)`,
+    );
 
 /** Entrée d'une archive ZIP, lue dans son répertoire central. */
 export type ZipEntry = {
@@ -199,6 +218,12 @@ export const readZipEntry = async (
             `« ${entry.entryName} » : compression ${entry.method} non prise en charge`,
         );
     }
+    if (
+        limit === undefined &&
+        Math.max(entry.size, entry.compressedSize) > MAX_ENTRY_BYTES
+    ) {
+        throw entryTooLarge(entry.entryName);
+    }
     const file = await open(fullPath, 'r');
     let data: Buffer;
     try {
@@ -211,7 +236,17 @@ export const readZipEntry = async (
         await file.close();
     }
     if (entry.method === STORED) return data;
-    if (limit === undefined) return inflate(data);
+    if (limit === undefined) {
+        // Taille annoncée fausse (archive piégée) : arrêté à la limite.
+        return inflate(data, { maxOutputLength: MAX_ENTRY_BYTES }).catch(
+            (error: unknown) => {
+                if (error instanceof RangeError) {
+                    throw entryTooLarge(entry.entryName);
+                }
+                throw error;
+            },
+        );
+    }
     // Données coupées : décompresser ce qui est là, sans attendre la fin.
     const start = await inflate(data, { finishFlush: constants.Z_SYNC_FLUSH });
     return start.subarray(0, limit);
@@ -244,6 +279,124 @@ export const descriptorsLost = async (
 export class UnsupportedZipError extends Error {}
 
 const MAX_32 = 0xffffffff;
+
+/** Date et heure au format MS-DOS des en-têtes ZIP. */
+const dosDateTime = (date: Date) => ({
+    time:
+        (date.getHours() << 11) |
+        (date.getMinutes() << 5) |
+        (date.getSeconds() >> 1),
+    date:
+        ((date.getFullYear() - 1980) << 9) |
+        ((date.getMonth() + 1) << 5) |
+        date.getDate(),
+});
+
+/** Archive écrite au fur et à mesure (voir `createZipWriter`). */
+export type ZipWriter = {
+    /**
+     * Ajoute une entrée, écrite tout de suite. `stored` : rangée telle
+     * quelle (images déjà compressées) ; sinon en deflate, s'il y gagne.
+     */
+    add: (name: string, content: Buffer, stored?: boolean) => Promise<void>;
+    /** Écrit le répertoire central et le commentaire ; taille du fichier. */
+    finish: (comment?: string) => Promise<number>;
+    close: () => Promise<void>;
+};
+
+/**
+ * Écrit une archive ZIP entrée par entrée : seul le répertoire central (
+ * quelques Ko) reste en mémoire, quelle que soit la taille de l'archive.
+ * Sans Zip64 : au-delà de 4 Go, `UnsupportedZipError`.
+ */
+export const createZipWriter = async (fullPath: string): Promise<ZipWriter> => {
+    const file = await open(fullPath, 'w');
+    const central: Buffer[] = [];
+    const { time, date } = dosDateTime(new Date());
+    let position = 0;
+
+    const write = async (buffer: Buffer) => {
+        let written = 0;
+        while (written < buffer.length) {
+            const { bytesWritten } = await file.write(
+                buffer,
+                written,
+                buffer.length - written,
+                position + written,
+            );
+            written += bytesWritten;
+        }
+        position += buffer.length;
+    };
+
+    const add = async (name: string, content: Buffer, stored = false) => {
+        const nameBytes = Buffer.from(name, 'utf8');
+        let method = STORED;
+        let data = content;
+        if (!stored) {
+            const deflated = await deflate(content);
+            if (deflated.length < content.length) {
+                method = DEFLATED;
+                data = deflated;
+            }
+        }
+        if (
+            central.length / 2 >= 0xffff ||
+            position + 30 + nameBytes.length + data.length >= MAX_32
+        ) {
+            throw new UnsupportedZipError('archive trop grande');
+        }
+        const crc = crc32(content);
+        // En-tête local : version 2.0, noms en UTF-8 (bit 11).
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(LOCAL_HEADER, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0x0800, 6);
+        local.writeUInt16LE(method, 8);
+        local.writeUInt16LE(time, 10);
+        local.writeUInt16LE(date, 12);
+        local.writeUInt32LE(crc, 14);
+        local.writeUInt32LE(data.length, 18);
+        local.writeUInt32LE(content.length, 22);
+        local.writeUInt16LE(nameBytes.length, 26);
+        const header = Buffer.alloc(46);
+        header.writeUInt32LE(CENTRAL_HEADER, 0);
+        header.writeUInt16LE(20, 4);
+        header.writeUInt16LE(20, 6);
+        header.writeUInt16LE(0x0800, 8);
+        header.writeUInt16LE(method, 10);
+        header.writeUInt16LE(time, 12);
+        header.writeUInt16LE(date, 14);
+        header.writeUInt32LE(crc, 16);
+        header.writeUInt32LE(data.length, 20);
+        header.writeUInt32LE(content.length, 24);
+        header.writeUInt16LE(nameBytes.length, 28);
+        header.writeUInt32LE(position, 42);
+        central.push(header, nameBytes);
+        await write(Buffer.concat([local, nameBytes]));
+        await write(data);
+    };
+
+    const finish = async (comment = '') => {
+        const directory = Buffer.concat(central);
+        const commentBytes = Buffer.from(comment, 'utf8');
+        if (position + directory.length >= MAX_32) {
+            throw new UnsupportedZipError('archive trop grande');
+        }
+        const endRecord = Buffer.alloc(END_SIZE);
+        endRecord.writeUInt32LE(END_OF_CENTRAL_DIRECTORY, 0);
+        endRecord.writeUInt16LE(central.length / 2, 8);
+        endRecord.writeUInt16LE(central.length / 2, 10);
+        endRecord.writeUInt32LE(directory.length, 12);
+        endRecord.writeUInt32LE(position, 16);
+        endRecord.writeUInt16LE(commentBytes.length, 20);
+        await write(Buffer.concat([directory, endRecord, commentBytes]));
+        await file.sync();
+        return position;
+    };
+
+    return { add, finish, close: () => file.close() };
+};
 
 /**
  * Remplace une entrée (« ComicInfo.xml », quelle que soit la casse) sans

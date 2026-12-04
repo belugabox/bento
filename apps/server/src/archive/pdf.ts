@@ -1,5 +1,4 @@
-import AdmZip from 'adm-zip';
-import { access, readFile, rename, unlink } from 'node:fs/promises';
+import { access, open, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import {
@@ -14,9 +13,9 @@ import {
 } from 'pdf-lib';
 import sharp from 'sharp';
 
-import { writeZipFile } from './write';
+import { pdfSkeleton } from './pdfSkeleton';
+import { MAX_ENTRY_BYTES, createZipWriter, entryTooLarge } from './zipIndex';
 
-const STORED = 0;
 // Pages réencodées (rotation, CMYK, image non JPEG).
 const QUALITY = 90;
 
@@ -106,12 +105,16 @@ const numberOf = (dict: PDFDict, key: string) => {
  * des scans), sinon décodée puis encodée. `undefined` si elle n'est pas
  * prise en charge.
  */
-const pageJpeg = async (image: Image, rotation: number) => {
+const pageJpeg = async (
+    image: Image,
+    rotation: number,
+    contentsOf: (contents: Uint8Array) => Promise<Buffer>,
+) => {
     const { stream, filters } = image;
     const channels = channelsOf(stream);
     let jpeg: Buffer | undefined;
     if (filters.length === 1 && filters[0] === '/DCTDecode') {
-        jpeg = Buffer.from(stream.contents);
+        jpeg = await contentsOf(stream.contents);
         // CMYK : mal affiché par certains navigateurs, converti en RVB.
         if (channels === 4 || rotation) {
             jpeg = await sharp(jpeg)
@@ -137,8 +140,23 @@ const pageJpeg = async (image: Image, rotation: number) => {
         width &&
         height
     ) {
-        const pixels = inflateSync(stream.contents);
-        if (pixels.length < width * height * channels) return undefined;
+        const expected = width * height * channels;
+        if (expected > MAX_ENTRY_BYTES) throw entryTooLarge('image du PDF');
+        // Un petit flux peut se décompresser en des centaines de Mo : pas
+        // plus que l'image annoncée (et un peu de marge).
+        const data = await contentsOf(stream.contents);
+        let pixels: Buffer;
+        try {
+            pixels = inflateSync(data, {
+                maxOutputLength: expected + 64 * 1024,
+            });
+        } catch (error) {
+            if (error instanceof RangeError) {
+                throw entryTooLarge('image du PDF');
+            }
+            throw error;
+        }
+        if (pixels.length < expected) return undefined;
         return sharp(pixels.subarray(0, width * height * channels), {
             raw: { width, height, channels },
         })
@@ -150,54 +168,71 @@ const pageJpeg = async (image: Image, rotation: number) => {
 };
 
 /**
- * Pages d'un PDF de scans en JPEG, dans l'ordre. Chaque page doit être une
- * seule image : un PDF de texte (ou de pages composées) est refusé.
+ * Pages d'un PDF de scans en JPEG, dans l'ordre, données une à une à
+ * `onPage`. Chaque page doit être une seule image : un PDF de texte (ou de
+ * pages composées) est refusé. Les images sont lues sur le disque, page par
+ * page (voir `pdfSkeleton`).
  */
-export const pdfPages = async (data: Uint8Array) => {
-    const doc = await PDFDocument.load(data, {
-        ignoreEncryption: true,
-        updateMetadata: false,
-    });
-    const pages: Buffer[] = [];
-    for (const [index, page] of doc.getPages().entries()) {
-        const images = imagesOf(doc, page.node.Resources());
-        const jpeg =
-            images.length === 1
-                ? await pageJpeg(images[0]!, page.getRotation().angle % 360)
-                : undefined;
-        if (!jpeg) {
-            throw new Error(
-                `page ${index + 1} : pas une image simple, PDF non pris en charge`,
-            );
+const readPdfPages = async (
+    pdfPath: string,
+    onPage: (jpeg: Buffer, index: number, count: number) => Promise<void>,
+) => {
+    const file = await open(pdfPath, 'r');
+    try {
+        const { bytes, contentsOf } = await pdfSkeleton(file);
+        const doc = await PDFDocument.load(bytes, {
+            ignoreEncryption: true,
+            updateMetadata: false,
+        });
+        const pages = doc.getPages();
+        if (pages.length === 0) throw new Error('PDF sans page');
+        for (const [index, page] of pages.entries()) {
+            const images = imagesOf(doc, page.node.Resources());
+            const jpeg =
+                images.length === 1
+                    ? await pageJpeg(
+                          images[0]!,
+                          page.getRotation().angle % 360,
+                          contentsOf,
+                      )
+                    : undefined;
+            if (!jpeg) {
+                throw new Error(
+                    `page ${index + 1} : pas une image simple, PDF non pris en charge`,
+                );
+            }
+            await onPage(jpeg, index, pages.length);
         }
-        pages.push(jpeg);
+    } finally {
+        await file.close();
     }
-    if (pages.length === 0) throw new Error('PDF sans page');
-    return pages;
 };
 
 /**
  * Convertit un PDF de scans en .cbz à côté de l'original, puis supprime le
  * PDF (seulement une fois le .cbz complet). Les JPEG sont repris tels
- * quels : aucune perte. Renvoie le chemin du .cbz.
+ * quels : aucune perte. Chaque page est écrite dès qu'elle est lue : la
+ * mémoire ne dépend pas de la taille du PDF. Renvoie le chemin du .cbz.
  */
 export const convertPdfToCbz = async (pdfPath: string): Promise<string> => {
     const cbzPath = pdfPath.replace(/\.pdf$/i, '.cbz');
     if (await exists(cbzPath)) {
         throw new Error(`${path.basename(cbzPath)} existe déjà`);
     }
-    const pages = await pdfPages(await readFile(pdfPath));
-    const digits = Math.max(3, String(pages.length).length);
-    const zip = new AdmZip();
-    for (const [index, jpeg] of pages.entries()) {
-        const name = `${String(index + 1).padStart(digits, '0')}.jpg`;
-        zip.addFile(name, jpeg);
-        // Déjà compressées : rangées telles quelles (sans deflate).
-        zip.getEntry(name)!.header.method = STORED;
-    }
     const tmpPath = `${cbzPath}.tmp`;
     try {
-        await writeZipFile(zip, tmpPath);
+        const writer = await createZipWriter(tmpPath);
+        try {
+            await readPdfPages(pdfPath, async (jpeg, index, count) => {
+                const digits = Math.max(3, String(count).length);
+                const name = `${String(index + 1).padStart(digits, '0')}.jpg`;
+                // Déjà compressées : rangées telles quelles (sans deflate).
+                await writer.add(name, jpeg, true);
+            });
+            await writer.finish();
+        } finally {
+            await writer.close();
+        }
         await rename(tmpPath, cbzPath);
     } catch (error) {
         await unlink(tmpPath).catch(() => undefined);
