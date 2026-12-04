@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/belugabox/bento/compare/v1.0.0...v1.1.0) (2026-12-04)
+
+
+### Nouveautés
+
+* **update:** tell in the Version tab whether installing from Bento works, with a request that changes nothing ([820a311](https://github.com/belugabox/bento/commit/820a311630c962f7262faeee5b6304b9d0ea2d36))
+
 ## [1.0.0](https://github.com/belugabox/bento/compare/v0.1.0...v1.0.0) (2026-12-04)
 
 
