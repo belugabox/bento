@@ -103,11 +103,17 @@ import { createSuggestionRoutes } from './suggestionRoutes';
 import { AppError, badRequest, notFound } from './tools/errors';
 import type { Logger } from './tools/logger';
 import { zValidator } from './tools/validator';
+import { backupDatabase } from './update/backup';
+import { ReleaseChecker } from './update/releases';
+import type { ContainerUpdater } from './update/updater';
+import { createUpdateRoutes } from './updateRoutes';
 
 export type ApiDeps = {
     db: Db;
     logger: Logger;
     version: string;
+    /** Commit de l'image (vide hors image). */
+    commit?: string;
     scanner: LibraryScanner;
     pages: PageReader;
     coversPath: string;
@@ -127,8 +133,22 @@ export type ApiDeps = {
     compression?: CompressionQueue;
     /** Pages réduites à la largeur d'un écran (à côté des couvertures). */
     resizedPages?: ResizedPages;
+    /**
+     * Mise à jour depuis l'interface : versions publiées (GitHub par
+     * défaut), service de mise à jour et redémarrage s'ils sont possibles,
+     * dossier des sauvegardes (à côté des couvertures par défaut).
+     */
+    updates?: {
+        releases?: ReleaseChecker;
+        updater?: ContainerUpdater;
+        restart?: () => void;
+        backupsPath?: string;
+    };
     auth: Omit<AuthDeps, 'db' | 'logger'>;
 };
+
+/** Démarrage du serveur : un redémarrage se voit à son changement. */
+const STARTED_AT = Date.now();
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 
@@ -234,6 +254,7 @@ export const createApi = ({
     db,
     logger,
     version,
+    commit = '',
     scanner,
     pages,
     coversPath,
@@ -263,6 +284,7 @@ export const createApi = ({
     resizedPages = new ResizedPages(
         path.join(path.dirname(coversPath), 'pages'),
     ),
+    updates = {},
     auth,
 }: ApiDeps) =>
     new Hono<AuthEnv>()
@@ -289,6 +311,9 @@ export const createApi = ({
             return c.json({
                 status: 'ok' as const,
                 version,
+                commit,
+                // Un redémarrage (mise à jour comprise) le change.
+                startedAt: STARTED_AT,
                 // Copie de la prod sans fichiers (bandeau de l'appli).
                 offlineLibraries: scanner.offline,
             });
@@ -876,6 +901,35 @@ export const createApi = ({
         // --- Gestion des fichiers (admin) : brouillons, ComicInfo, rangement.
         // Statistiques (module à part).
         .route('/stats', createStatsRoutes(db, files))
+        // Version de Bento et mise à jour (module à part).
+        .route(
+            '/update',
+            createUpdateRoutes({
+                current: { version, commit },
+                releases:
+                    updates.releases ??
+                    new ReleaseChecker('belugabox/bento', version),
+                updater: updates.updater,
+                restart: updates.restart,
+                busy: () => [
+                    ...scanner.tasks.list().map((task) => task.label),
+                    ...(compression
+                        .status()
+                        .jobs.some((job) => job.state === 'pending')
+                        ? ['compressions en attente']
+                        : []),
+                    ...(files.pdfBusy ? ['conversion de PDF'] : []),
+                ],
+                backup: (label) =>
+                    backupDatabase(
+                        db,
+                        updates.backupsPath ??
+                            path.join(path.dirname(coversPath), 'backups'),
+                        label,
+                    ),
+                logger,
+            }),
+        )
         // Suggestions (module à part).
         .route('/suggestions', createSuggestionRoutes(db))
         .route('/', createSeriesFileRoutes(files))

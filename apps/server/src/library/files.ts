@@ -365,6 +365,11 @@ export class LibraryFiles {
         }
     };
 
+    /** Conversion de PDF en cours ou en attente. */
+    get pdfBusy() {
+        return this.pdfRunning || this.pdfQueue.length > 0;
+    }
+
     /** Attend la fin des conversions de PDF en cours (tests). */
     pdfConversions = async () => {
         while (this.pdfRunning || this.pdfQueue.length > 0) {

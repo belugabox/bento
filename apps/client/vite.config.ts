@@ -55,8 +55,21 @@ const serviceWorker = (): Plugin => ({
     },
 });
 
+// Version de l'appli (`appVersion.ts`) : numéro de `package.json` (tenu
+// par release-please) et commit de l'image (BENTO_COMMIT, donné par
+// GitHub Actions au build Docker).
+const { version } = JSON.parse(
+    readFileSync(new URL('./package.json', import.meta.url), 'utf-8'),
+) as { version: string };
+
 export default defineConfig({
     plugins: [tsconfigPaths(), react(), serviceWorker()],
+    define: {
+        'import.meta.env.VITE_BENTO_VERSION': JSON.stringify(version),
+        'import.meta.env.VITE_BENTO_COMMIT': JSON.stringify(
+            process.env.BENTO_COMMIT ?? '',
+        ),
+    },
     resolve: {
         alias: {
             // N'importer que les icônes utilisées (pas un chunk par icône).

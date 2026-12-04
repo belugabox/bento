@@ -521,6 +521,18 @@ export const fetchTasks = () => json(api.tasks.$get());
 
 export type Task = Awaited<ReturnType<typeof fetchTasks>>[number];
 
+/** Version en cours et versions plus récentes (`refresh` : sans cache). */
+export const fetchUpdateStatus = (refresh = false) =>
+    json(api.update.$get({ query: refresh ? { refresh: '1' } : {} }));
+
+export type UpdateStatus = Awaited<ReturnType<typeof fetchUpdateStatus>>;
+
+/** Sauvegarde de la base, puis installation de la dernière version. */
+export const startUpdate = () => json(api.update.$post());
+
+/** Redémarrage du serveur (relancé par Docker). */
+export const restartServer = () => json(api.update.restart.$post());
+
 /** Vue lecteur d'un admin : âge maximal (null : sans limite). */
 export const startPreview = (maxAge: number | null) =>
     json(api.preview.$put({ json: { maxAge } }));

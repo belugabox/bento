@@ -40,6 +40,9 @@ Toute la configuration passe par des variables d'environnement :
 | `LIBRARIES` | `[]` | Bibliothèques, en JSON : `[{"name":"Mangas","path":"/manga","type":"manga"}]`. Type `manga` ou `comics` : mode de lecture par défaut « Manga (gauche → droite) » ou « BD » |
 | `SCAN_INTERVAL_MINUTES` | `30` | Scan automatique des bibliothèques (`0` = seulement au démarrage et à la demande) |
 | `PUBLIC_URL` | — (requis) | Adresse publique de Bento : liens d'invitation, cookies `Secure` en HTTPS |
+| `UPDATER_URL` | — | Service de mise à jour (voir « Mises à jour ») : `http://watchtower:8080` |
+| `UPDATER_TOKEN` | — | Jeton partagé avec le service de mise à jour |
+| `UPDATE_REPOSITORY` | `belugabox/bento` | Dépôt GitHub des versions, et image sur `ghcr.io` |
 | `LIBRARIES_OFFLINE` | `0` | `1` : fichiers des bibliothèques absents (copie de la prod sur un poste). Ni alignement des bibliothèques sur `LIBRARIES`, ni scan (au démarrage, périodique ou demandé), ni mise à jour de nuit des fiches ; une pastille violette « Copie de la prod » à côté du logo et un liseré violet en haut de l'écran le rappellent. Sans cela, le premier scan croirait tous les tomes disparus et les effacerait de la copie |
 
 ### Parcourir une copie de la prod
@@ -131,9 +134,10 @@ En fin de tome, pas d'écran de fin : page par page, la page suivante ouvre le t
 
 ### Réglages (admin)
 
-Depuis la page Moi, « Réglages », en deux onglets :
+Depuis la page Moi, « Réglages », en plusieurs onglets :
 - **Général** : qualité JPEG et hauteur maximale des pages pour la compression, intervalle du scan automatique (la variable `SCAN_INTERVAL_MINUTES` n'en donne plus que la valeur par défaut), apparence par défaut. Enregistrés ensemble.
 - **Classement**, enregistré à chaque changement : les formats (ajouter, renommer, choisir le mode de lecture, supprimer : ses séries devront en choisir un autre), la grille d'âges proposée pour les séries et les comptes, et la liste des genres (ajouter, renommer, changer les autres noms reconnus, supprimer ou fusionner dans un autre ; un genre renommé garde son ancien nom comme autre nom reconnu).
+- **Version** : version en cours, versions plus récentes avec leur journal, « Installer » et « Redémarrer » (voir « Mises à jour »).
 
 ### Migration depuis Kavita
 
@@ -211,12 +215,12 @@ Dans la page Moi, pour tous les comptes : sa propre fiche (lecture sur une péri
 
 ## Déploiement
 
-L'image est publiée sur `ghcr.io/belugabox/bento` à chaque push sur `main`.
+L'image est publiée sur `ghcr.io/belugabox/bento` : `:latest` et `:1.2.3` pour chaque version, `:main` à chaque push sur `main` (essais).
 
 ```yaml
 services:
   bento:
-    image: ghcr.io/belugabox/bento:main
+    image: ghcr.io/belugabox/bento:latest
     restart: unless-stopped
     ports:
       - '3003:3001'
@@ -229,3 +233,46 @@ services:
 ```
 
 Le conteneur tourne avec l'utilisateur `node` : il doit pouvoir écrire dans `/config` et dans les dossiers des bibliothèques (gestion des tomes).
+
+### Versions
+
+Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/), d'après les commits (`feat:` → 1.1.0, `fix:` → 1.0.1). release-please tient à jour une PR « chore: release X.Y.Z » (numéros des `package.json`, `CHANGELOG.md`) ; la fusionner publie la version : tag, release GitHub, puis l'image `:X.Y.Z` et `:latest` quelques minutes plus tard. L'image d'une version peut être refaite à la main (Actions, workflow « Docker », « Run workflow » avec le numéro).
+
+Le dépôt doit autoriser GitHub Actions à créer des PR : Settings → Actions → General → Workflow permissions → « Allow GitHub Actions to create and approve pull requests ».
+
+### Mises à jour
+
+Réglages, onglet « Version » : Bento compare sa version aux releases de GitHub (toutes les 15 minutes au plus, ou « Vérifier ») et montre le journal des plus récentes. « Installer » est possible quand l'image de la dernière version est prête, et que rien ne tourne (scan, compression, conversion) :
+1. la base est copiée dans `/config/backups` (les 3 dernières copies gardées) : les migrations de la nouvelle version s'appliquent à son démarrage ;
+2. le service de mise à jour télécharge l'image et recrée le conteneur, avec la même configuration ;
+3. la page attend le retour de Bento puis se recharge. Les autres appareils se rechargent au retour sur l'appli (en quittant le lecteur pour qui lit).
+
+Le service de mise à jour est [Watchtower](https://github.com/nicholas-fedor/watchtower) (le projet d'origine, `containrrr/watchtower`, est archivé), en mode HTTP seulement : il ne vérifie rien de lui-même, ne touche qu'aux conteneurs étiquetés, et seul Bento l'appelle, sur le réseau Docker interne (pas de port publié). Bento n'a pas accès à Docker. Dans le même compose :
+
+```yaml
+services:
+  bento:
+    image: ghcr.io/belugabox/bento:latest
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: 'true'
+    environment:
+      # … variables de Bento, et :
+      UPDATER_URL: http://watchtower:8080
+      UPDATER_TOKEN: ${BENTO_UPDATER_TOKEN}
+
+  watchtower:
+    image: nickfedor/watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_HTTP_API_ENDPOINTS: update
+      WATCHTOWER_HTTP_API_TOKEN: ${BENTO_UPDATER_TOKEN}
+      WATCHTOWER_LABEL_ENABLE: 'true'
+      WATCHTOWER_CLEANUP: 'true'
+```
+
+Le jeton (`BENTO_UPDATER_TOKEN` dans le `.env` du compose) : une longue chaîne au hasard, par exemple `openssl rand -hex 32`.
+
+Sans service de mise à jour, l'onglet signale quand même les nouvelles versions ; « Redémarrer » marche dans tout conteneur (Docker relance Bento grâce à `restart:`). En cas de problème après une mise à jour : arrêter Bento, remettre la copie de `/config/backups` à la place de `/config/bento.db` (sans les fichiers `-wal` et `-shm`) et revenir à l'image de la version précédente (`:1.2.3`).

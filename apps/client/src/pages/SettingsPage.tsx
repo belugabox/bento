@@ -15,6 +15,7 @@ import {
     IconAdjustments,
     IconDatabaseImport,
     IconTags,
+    IconVersions,
     IconWorldSearch,
 } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
@@ -29,6 +30,7 @@ import { PageLoader } from '@/components/PageLoader';
 import { SheetRefreshSettings } from '@/components/SheetRefreshSettings';
 import { SourcePrioritySettings } from '@/components/SourcePrioritySettings';
 import { AccentPicker, ColorSchemeControl } from '@/components/ThemePickers';
+import { VersionSettings } from '@/components/settings/VersionSettings';
 import { useDefaultAppearance } from '@/components/theme';
 import {
     type Settings,
@@ -303,13 +305,14 @@ const SettingsForm = ({
 };
 
 // Onglets ; un onglet absent d'ici n'apparaîtrait jamais (« Général »).
-const TABS = ['general', 'classement', 'fiches', 'kavita'] as const;
+const TABS = ['general', 'classement', 'fiches', 'kavita', 'version'] as const;
 type Tab = (typeof TABS)[number];
 
 /**
  * Réglages de Bento (admin) : « Général » (compression, scan, apparence ;
  * enregistrés ensemble), « Classement » (formats, âges, genres), « Fiches
- * en ligne » (mise à jour automatique, sites) et « Kavita » ; les autres
+ * en ligne » (mise à jour automatique, sites), « Kavita » et « Version »
+ * (mise à jour de Bento) ; les autres
  * réglages sont enregistrés à chaque changement. L'onglet reste dans
  * l'adresse.
  */
@@ -362,6 +365,12 @@ export const SettingsPage = () => {
                     >
                         Kavita
                     </Tabs.Tab>
+                    <Tabs.Tab
+                        value="version"
+                        leftSection={<IconVersions size={16} />}
+                    >
+                        Version
+                    </Tabs.Tab>
                 </Tabs.List>
                 <Tabs.Panel value="general">
                     <SettingsForm saved={current} onSaved={setSaved} />
@@ -393,6 +402,9 @@ export const SettingsPage = () => {
                 </Tabs.Panel>
                 <Tabs.Panel value="kavita">
                     <KavitaMigration />
+                </Tabs.Panel>
+                <Tabs.Panel value="version">
+                    <VersionSettings />
                 </Tabs.Panel>
             </Tabs>
         </Stack>

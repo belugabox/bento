@@ -2,6 +2,7 @@ import { AppShell, Center, Container, Loader } from '@mantine/core';
 import { Suspense, lazy, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 
+import { useAppUpdate } from '@/appVersion';
 import { ActivationBanner, AppHeader } from '@/components/AppHeader';
 import { BottomNav } from '@/components/AppNav';
 import { ModeLine } from '@/components/ModeBadges';
@@ -164,7 +165,13 @@ const Layout = () => {
     );
 };
 
-export const App = () => (
+export const App = () => {
+    // Bento mis à jour sur le serveur : l'appli se recharge (pas en lisant).
+    useAppUpdate();
+    return <AppRoutes />;
+};
+
+const AppRoutes = () => (
     <Routes>
         {/* Publiques : connexion, et liens envoyés par l'admin. */}
         <Route

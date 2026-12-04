@@ -2,7 +2,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import 'dotenv/config';
 import { Hono } from 'hono';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { createApi } from './api';
@@ -20,6 +20,8 @@ import { MangaNews } from './metadata/mangaNews';
 import { Wikipedia } from './metadata/wikipedia';
 import { SettingsStore, defaultSettings } from './settings';
 import { createLogger } from './tools/logger';
+import { ReleaseChecker } from './update/releases';
+import { ContainerUpdater } from './update/updater';
 
 // Depuis `src` (dev) comme depuis `dist` (build).
 const SERVER_ROOT = path.join(__dirname, '..');
@@ -113,6 +115,23 @@ const app = new Hono()
             mangaNews,
             bedetheque,
             sheetRefresher,
+            commit: config.BENTO_COMMIT,
+            updates: {
+                releases: new ReleaseChecker(config.UPDATE_REPOSITORY, version),
+                updater:
+                    config.UPDATER_URL && config.UPDATER_TOKEN
+                        ? new ContainerUpdater(
+                              config.UPDATER_URL,
+                              config.UPDATER_TOKEN,
+                              `ghcr.io/${config.UPDATE_REPOSITORY.toLowerCase()}`,
+                          )
+                        : undefined,
+                // Dans un conteneur, Docker relance Bento arrêté (`restart:`
+                // du compose) ; ailleurs, rien ne le relancerait.
+                restart: existsSync('/.dockerenv')
+                    ? () => process.kill(process.pid, 'SIGTERM')
+                    : undefined,
+            },
             auth: { publicUrl: config.PUBLIC_URL },
         }),
     )
