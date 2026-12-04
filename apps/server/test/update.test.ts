@@ -12,7 +12,7 @@ import {
     ReleaseChecker,
     compareVersions,
 } from '../src/update/releases';
-import { ContainerUpdater } from '../src/update/updater';
+import { ContainerUpdater, PROBE_IMAGE } from '../src/update/updater';
 import { authDeps, sessionCookie, setup, silent } from './helpers';
 
 type Release = {
@@ -233,6 +233,36 @@ describe('ContainerUpdater', () => {
         });
     });
 
+    it('checks the updater with a request that changes nothing', async () => {
+        const fetchFn = vi.fn(
+            async () => new Response(null, { status: 202 }),
+        ) as unknown as typeof fetch;
+        const updater = new ContainerUpdater(
+            'http://watchtower:8080',
+            'secret',
+            'ghcr.io/belugabox/bento',
+            fetchFn,
+        );
+
+        expect(await updater.probe()).toEqual({ state: 'ready' });
+        const [url] = vi.mocked(fetchFn).mock.calls[0]!;
+        // Une image qu'aucun conteneur n'utilise, jamais celle de Bento.
+        expect(new URL(String(url)).searchParams.get('image')).toBe(
+            PROBE_IMAGE,
+        );
+
+        const refused = new ContainerUpdater(
+            'http://watchtower:8080',
+            'faux',
+            'ghcr.io/belugabox/bento',
+            (async () => new Response(null, { status: 401 })) as typeof fetch,
+        );
+        expect(await refused.probe()).toEqual({
+            state: 'failed',
+            message: expect.stringMatching(/jeton/),
+        });
+    });
+
     it('explains a refused token and an unreachable updater', async () => {
         const refused = new ContainerUpdater(
             'http://watchtower:8080',
@@ -318,7 +348,7 @@ describe('/update routes', () => {
             current: { version: '1.0.0', commit: 'abc1234' },
             releases: [{ version: '1.1.0' }],
             imageReady: true,
-            updater: false,
+            updater: { state: 'missing' },
             restart: false,
             busy: [],
         });
@@ -343,6 +373,17 @@ describe('/update routes', () => {
                 })
             ).status,
         ).toBe(403);
+    });
+
+    it('tells whether the updater can be reached', async () => {
+        const { updater } = updaterCalls();
+        const api = createWith({ releases: releases(), updater });
+
+        const response = await api.request('/update', {
+            headers: { Cookie: admin },
+        });
+
+        expect((await response.json()).updater).toEqual({ state: 'ready' });
     });
 
     it('backs up the database, then asks the updater', async () => {

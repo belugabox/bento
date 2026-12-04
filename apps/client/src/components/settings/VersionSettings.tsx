@@ -12,7 +12,13 @@ import {
     Text,
     Title,
 } from '@mantine/core';
-import { IconCloudDownload, IconPower, IconRefresh } from '@tabler/icons-react';
+import {
+    IconAlertTriangle,
+    IconCircleCheck,
+    IconCloudDownload,
+    IconPower,
+    IconRefresh,
+} from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 
 import {
@@ -183,6 +189,45 @@ const RestartWait = ({
     );
 };
 
+/**
+ * Installation depuis Bento : service de mise à jour configuré, joignable,
+ * et jeton accepté (vérifié par une demande sans effet).
+ */
+const UpdaterLine = ({ updater }: { updater: UpdateStatus['updater'] }) => {
+    if (updater.state === 'ready') {
+        return (
+            <Group gap={6}>
+                <IconCircleCheck
+                    size={16}
+                    color="var(--mantine-color-green-filled)"
+                />
+                <Text size="sm">Installation depuis Bento : prête</Text>
+            </Group>
+        );
+    }
+    if (updater.state === 'missing') {
+        return (
+            <Text size="sm" c="dimmed">
+                Installation depuis Bento non configurée : voir « Mises à jour »
+                dans le README (service de mise à jour, UPDATER_URL et
+                UPDATER_TOKEN).
+            </Text>
+        );
+    }
+    return (
+        <Group gap={6} wrap="nowrap" align="flex-start">
+            <IconAlertTriangle
+                size={16}
+                color="var(--mantine-color-red-filled)"
+                style={{ flexShrink: 0, marginTop: 2 }}
+            />
+            <Text size="sm" c="red">
+                Installation depuis Bento impossible : {updater.message}
+            </Text>
+        </Group>
+    );
+};
+
 const ConfirmModal = ({
     action,
     status,
@@ -293,6 +338,8 @@ export const VersionSettings = () => {
                         </Button>
                     </Group>
 
+                    <UpdaterLine updater={data.updater} />
+
                     {data.error && <Alert color="yellow">{data.error}</Alert>}
                     {!data.error && !latest && (
                         <Text size="sm">Bento est à jour.</Text>
@@ -310,14 +357,6 @@ export const VersionSettings = () => {
                                     </Badge>
                                 )}
                             </Group>
-                            {!data.updater && (
-                                <Text size="sm" c="dimmed">
-                                    Installation depuis Bento non configurée :
-                                    voir « Mises à jour » dans le README
-                                    (service de mise à jour, UPDATER_URL et
-                                    UPDATER_TOKEN).
-                                </Text>
-                            )}
                             {busy && (
                                 <Text size="sm" c="dimmed">
                                     En cours : {data.busy.join(', ')}.
@@ -331,7 +370,7 @@ export const VersionSettings = () => {
                                             <IconCloudDownload size={16} />
                                         }
                                         disabled={
-                                            !data.updater ||
+                                            data.updater.state !== 'ready' ||
                                             !data.imageReady ||
                                             busy
                                         }

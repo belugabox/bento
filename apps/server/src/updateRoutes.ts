@@ -7,7 +7,7 @@ import { badRequest } from './tools/errors';
 import type { Logger } from './tools/logger';
 import { zValidator } from './tools/validator';
 import type { ReleaseChecker } from './update/releases';
-import type { ContainerUpdater } from './update/updater';
+import type { ContainerUpdater, UpdaterState } from './update/updater';
 
 /** Délai avant l'arrêt pour un redémarrage : la réponse part d'abord. */
 const RESTART_DELAY_MS = 500;
@@ -87,13 +87,19 @@ export const createUpdateRoutes = ({
                     z.object({ refresh: z.literal('1').optional() }),
                 ),
                 async (c) => {
-                    const check = await releases.check(
-                        c.req.valid('query').refresh === '1',
-                    );
+                    // Versions et service de mise à jour vérifiés ensemble.
+                    const [check, updaterState] = await Promise.all([
+                        releases.check(c.req.valid('query').refresh === '1'),
+                        updater
+                            ? updater.probe()
+                            : Promise.resolve<UpdaterState>({
+                                  state: 'missing',
+                              }),
+                    ]);
                     return c.json({
                         current,
                         ...check,
-                        updater: !!updater,
+                        updater: updaterState,
                         restart: !!restart,
                         busy: busy(),
                     });
