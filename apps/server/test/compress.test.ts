@@ -257,6 +257,40 @@ describe('compression', () => {
         expect(zip.getZipComment()).toBe('bento:compressed q=90 h=2400');
     });
 
+    it('removes the files a Mac adds even when the volume does not get smaller', async () => {
+        // Tome déjà compressé dont les pages, des PNG sans compression,
+        // étaient réduites par deflate : recopiées sans deflate, elles
+        // pèsent plus que le fichier du Finder retiré.
+        const zip = new AdmZip();
+        for (const name of ['01.png', '02.png']) {
+            zip.addFile(
+                name,
+                await sharp({
+                    create: {
+                        width: 400,
+                        height: 600,
+                        channels: 3,
+                        background: '#808080',
+                    },
+                })
+                    .png({ compressionLevel: 0 })
+                    .toBuffer(),
+            );
+        }
+        zip.addFile('.x', Buffer.alloc(1));
+        zip.addZipComment('bento:compressed q=90 h=2400');
+        await mkdir(ctx.file('_draft'), { recursive: true });
+        await writeFile(ctx.file('_draft/Spirale T01.cbz'), zip.toBuffer());
+
+        await compress('_draft/Spirale T01.cbz');
+
+        expect(
+            new AdmZip(ctx.file('_draft/Spirale T01.cbz'))
+                .getEntries()
+                .map((e) => e.entryName),
+        ).not.toContain('.x');
+    });
+
     it('leaves a file alone when it would not get smaller', async () => {
         await writeCbz(ctx.file('_draft/Spirale T01.cbz'));
         const fullPath = ctx.file('_draft/Spirale T01.cbz');

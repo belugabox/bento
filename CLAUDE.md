@@ -33,7 +33,7 @@ Serveur de lecture et de gestion de mangas et BD, qui remplace Kavita pour la fa
     - serveur : `cd apps/server && pnpm test` (tsc des tests, puis vitest) ;
     - client : `cd apps/client && npx tsc -b && npx eslint . && npx vitest run` ;
     - le tout : `pnpm build` à la racine.
-- Tests client depuis `O:` en majuscule (PowerShell `Set-Location O:\PERSOentopps\client`) : lancés depuis `o:` (Git Bash `/o/…`), vitest ne résout plus les chemins `@/` (« Failed to resolve import "@/offline/reading" »).
+- Tests client depuis `O:` en majuscule (PowerShell `Set-Location O:\PERSO\bento\apps\client`) : lancés depuis `o:` (Git Bash `/o/…`), vitest ne résout plus les chemins `@/` (« Failed to resolve import "@/offline/reading" »).
 - Pour essayer du code serveur sur des données réelles : un petit script `.ts` lancé avec `npx tsx` depuis `apps/server`, à supprimer ensuite.
 - better-sqlite3 reste en 12.x (la 13 n'a pas de binaires pour Node 22).
 

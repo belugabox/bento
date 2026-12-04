@@ -302,7 +302,9 @@ const compressPages = async (
         } finally {
             await output.close();
         }
-        if (compressedSize >= originalSize) {
+        // Pas plus petit : gardé, sauf pour en retirer les fichiers
+        // parasites (la marque de compression peut peser plus qu'eux).
+        if (compressedSize >= originalSize && junk === 0) {
             return { originalSize, compressedSize: originalSize };
         }
         await replaceWith(fullPath, tempPath, original);

@@ -4,12 +4,14 @@ import {
     mkdir,
     readFile,
     rm,
+    stat,
     utimes,
     writeFile,
 } from 'node:fs/promises';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { isJunkEntry } from '../src/archive/archive';
 import { readProgress, settings, users, volumes } from '../src/db/schema';
 import { getSeries, listSeries } from '../src/library/catalog';
 import { coverFile, seriesKeyOf } from '../src/library/scanner';
@@ -216,6 +218,13 @@ describe('LibraryScanner', () => {
         expect(dominant.b).toBeGreaterThan(200);
     });
 
+    it('keeps the pages of a path in « ./ »', () => {
+        expect(isJunkEntry('./P_0001.jpg')).toBe(false);
+        expect(isJunkEntry('./Tome 1/P_0001.jpg')).toBe(false);
+        expect(isJunkEntry('./.DS_Store')).toBe(true);
+        expect(isJunkEntry('Tome 1/._P_0001.jpg')).toBe(true);
+    });
+
     it('rereads every volume once when the way archives are read changes', async () => {
         await writeCbz(ctx.file('Gantz/Gantz T01.cbz'), { pages: 3 });
         await ctx.scanner.scan(ctx.library.id);
@@ -230,6 +239,34 @@ describe('LibraryScanner', () => {
         // Une seule fois.
         expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
             updated: 0,
+        });
+    });
+
+    it('rereads again a volume that failed while every volume was reread', async () => {
+        const file = ctx.file('Gantz/Gantz T01.cbz');
+        await writeCbz(file, { pages: 3 });
+        const good = await readFile(file);
+        // Date à la milliseconde : remise à l'identique plus bas.
+        const when = new Date(Date.now() - 60_000);
+        await utimes(file, when, when);
+        await ctx.scanner.scan(ctx.library.id);
+        ctx.db.delete(settings).run();
+        // Illisible le temps de la relecture, sans changer de taille ni de
+        // date (celles que la base connaît).
+        await writeFile(file, Buffer.alloc(good.length));
+        await utimes(file, when, when);
+        expect((await stat(file)).mtimeMs).toBe(
+            ctx.db.select().from(volumes).get()!.mtimeMs,
+        );
+
+        expect((await ctx.scanner.scan(ctx.library.id)).errors).toHaveLength(1);
+        expect(ctx.db.select().from(volumes).all()).toHaveLength(1);
+
+        await writeFile(file, good);
+        await utimes(file, when, when);
+        expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
+            updated: 1,
+            errors: [],
         });
     });
 

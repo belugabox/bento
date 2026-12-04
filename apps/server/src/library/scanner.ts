@@ -239,9 +239,17 @@ export class LibraryScanner {
                 result.errors.push({ file: archive.file, reason });
                 this.logger.warn(`Scan : ${archive.file} ignoré (${reason})`);
                 // Tome déjà connu, toujours là mais illisible cette fois : il
-                // garde sa fiche et la progression de chacun (relu au scan
-                // suivant). Seul un fichier disparu retire un tome.
-                if (previous) kept.push(archive.file);
+                // garde sa fiche et la progression de chacun. Seul un fichier
+                // disparu retire un tome. Date effacée : relu au scan suivant,
+                // même inchangé (relecture de tous les tomes, `SCAN_FORMAT`).
+                if (previous) {
+                    kept.push(archive.file);
+                    this.db
+                        .update(volumes)
+                        .set({ mtimeMs: 0 })
+                        .where(eq(volumes.id, previous.id))
+                        .run();
+                }
             }
         }
 

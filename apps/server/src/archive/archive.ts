@@ -22,10 +22,13 @@ export const imageType = (entryName: string) =>
 /**
  * Fichier ajouté par un système, jamais une page : dossier `__MACOSX` et
  * fichiers cachés du Finder d'un Mac (« ._P_0001.jpg », de 163 octets, à
- * côté de chaque page ; « .DS_Store »), `Thumbs.db` de Windows.
+ * côté de chaque page ; « .DS_Store »), `Thumbs.db` de Windows. Un
+ * chemin en « ./001.jpg » reste une page.
  */
 export const isJunkEntry = (entryName: string) => {
-    const parts = entryName.split('/').filter((part) => part !== '');
+    const parts = entryName
+        .split('/')
+        .filter((part) => part !== '' && part !== '.');
     return (
         parts.some((part) => part === '__MACOSX' || part.startsWith('.')) ||
         parts.at(-1)?.toLowerCase() === 'thumbs.db'
