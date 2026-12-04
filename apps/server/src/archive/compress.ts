@@ -2,7 +2,7 @@ import type { Stats } from 'node:fs';
 import { chmod, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { pageEntries, readArchive } from './archive';
+import { isJunkEntry, pageEntries, readArchive } from './archive';
 import { withFileLock } from './fileLock';
 import { readImage } from './image';
 import { createZipWriter, readZipComment } from './zipIndex';
@@ -223,13 +223,19 @@ const compressPages = async (
     await resumeReplace(fullPath);
     const original = await stat(fullPath);
     const originalSize = original.size;
-    // Déjà compressé ainsi : rien à gagner, et la qualité baisserait.
-    if (await alreadyCompressed(fullPath, options)) {
-        return { originalSize, compressedSize: originalSize };
-    }
-    const entries = (await readArchive(fullPath, MAX_IN_MEMORY)).filter(
+    const files = (await readArchive(fullPath, MAX_IN_MEMORY)).filter(
         (entry) => !entry.isDirectory,
     );
+    // Fichiers du Finder (`__MACOSX`…) : retirés, même d'un tome déjà
+    // compressé.
+    const junk = files.filter((entry) => isJunkEntry(entry.entryName)).length;
+    const entries = files.filter((entry) => !isJunkEntry(entry.entryName));
+    // Déjà compressé ainsi : rien à gagner, et la qualité baisserait. Ses
+    // pages sont alors recopiées telles quelles.
+    const already = await alreadyCompressed(fullPath, options);
+    if (already && junk === 0) {
+        return { originalSize, compressedSize: originalSize };
+    }
     const pages = new Set(pageEntries(entries).map((entry) => entry.entryName));
     const names = new Set(entries.map((entry) => entry.entryName));
     // À côté du tome (même disque), ignoré par le scan (pas un .cbz).
@@ -256,13 +262,14 @@ const compressPages = async (
                         return {
                             entry,
                             data,
-                            compressed: pages.has(entry.entryName)
-                                ? await recompress(
-                                      data,
-                                      entry.entryName,
-                                      options,
-                                  )
-                                : null,
+                            compressed:
+                                !already && pages.has(entry.entryName)
+                                    ? await recompress(
+                                          data,
+                                          entry.entryName,
+                                          options,
+                                      )
+                                    : null,
                         };
                     }),
                 );
@@ -284,10 +291,14 @@ const compressPages = async (
                     await output.add(name, content, pages.has(entry.entryName));
                 }
             }
-            if (changed === 0)
+            if (changed === 0 && junk === 0) {
                 return { originalSize, compressedSize: originalSize };
-            // Réglages utilisés, gardés dans l'archive (estimations suivantes).
-            compressedSize = await output.finish(markOf(options));
+            }
+            // Réglages utilisés, gardés dans l'archive (estimations
+            // suivantes) ; ceux d'avant si les pages n'ont pas changé.
+            compressedSize = await output.finish(
+                already ? await readZipComment(fullPath) : markOf(options),
+            );
         } finally {
             await output.close();
         }

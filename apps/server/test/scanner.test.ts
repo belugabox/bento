@@ -10,7 +10,7 @@ import {
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { readProgress, users, volumes } from '../src/db/schema';
+import { readProgress, settings, users, volumes } from '../src/db/schema';
 import { getSeries, listSeries } from '../src/library/catalog';
 import { coverFile, seriesKeyOf } from '../src/library/scanner';
 import { sessionCookie, setup, writeCbz } from './helpers';
@@ -27,6 +27,14 @@ beforeEach(async () => {
 afterEach(async () => {
     await ctx.cleanup();
 });
+
+/** Page JPEG d'une couleur (couvertures reconnaissables). */
+const jpeg = (color: string) =>
+    sharp({
+        create: { width: 60, height: 90, channels: 3, background: color },
+    })
+        .jpeg()
+        .toBuffer();
 
 const exists = (file: string) =>
     access(file).then(
@@ -181,6 +189,48 @@ describe('LibraryScanner', () => {
         const result = await ctx.scanner.scan(ctx.library.id);
 
         expect(result.added).toBe(1);
+    });
+
+    it('skips the files a Mac adds, and puts a cover.jpg first', async () => {
+        const zip = new AdmZip();
+        for (const page of ['P_0001.jpg', 'P_0002.jpg']) {
+            zip.addFile(page, await jpeg('#ff0000'));
+            // Fichier caché du Finder, à côté de chaque page.
+            zip.addFile(`__MACOSX/._${page}`, Buffer.alloc(163));
+        }
+        zip.addFile('.DS_Store', Buffer.alloc(10));
+        zip.addFile('Thumbs.db', Buffer.alloc(10));
+        // Rangée après les pages, comme dans un EPUB de Calibre.
+        zip.addFile('zz/cover.jpg', await jpeg('#0000ff'));
+        await mkdir(ctx.file('Gantz'), { recursive: true });
+        await writeFile(ctx.file('Gantz/Gantz T01.cbz'), zip.toBuffer());
+
+        await ctx.scanner.scan(ctx.library.id);
+
+        const [volume] = ctx.db.select().from(volumes).all();
+        expect(volume!.pageCount).toBe(3);
+        // Couverture : l'image bleue de « cover.jpg ».
+        const { dominant } = await sharp(
+            await readFile(coverFile(ctx.coversPath, volume!.id)),
+        ).stats();
+        expect(dominant.b).toBeGreaterThan(200);
+    });
+
+    it('rereads every volume once when the way archives are read changes', async () => {
+        await writeCbz(ctx.file('Gantz/Gantz T01.cbz'), { pages: 3 });
+        await ctx.scanner.scan(ctx.library.id);
+        // Lu par une ancienne version : nombre de pages faux, version absente.
+        ctx.db.update(volumes).set({ pageCount: 6 }).run();
+        ctx.db.delete(settings).run();
+
+        expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
+            updated: 1,
+        });
+        expect(ctx.db.select().from(volumes).get()!.pageCount).toBe(3);
+        // Une seule fois.
+        expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
+            updated: 0,
+        });
     });
 
     it('only rereads changed files and forgets deleted ones', async () => {

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { ACCENTS, COLOR_SCHEMES } from './appearance';
@@ -108,7 +109,11 @@ export class SettingsStore {
     ) {}
 
     get = (): Settings => {
-        const row = this.db.select().from(settingsTable).get();
+        const row = this.db
+            .select()
+            .from(settingsTable)
+            .where(eq(settingsTable.key, KEY))
+            .get();
         const saved = (row?.value ?? {}) as Partial<Settings>;
         const merged = {
             ...this.defaults,
