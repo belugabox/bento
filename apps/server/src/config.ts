@@ -50,6 +50,17 @@ const schema = z.object({
         .string()
         .url()
         .transform((url) => url.replace(/\/+$/, '')),
+    // Commit de l'image, inscrit par GitHub Actions (vide hors image).
+    BENTO_COMMIT: z.string().default(''),
+    // Dépôt GitHub des versions, et de l'image sur ghcr.io.
+    UPDATE_REPOSITORY: z
+        .string()
+        .regex(/^[\w.-]+\/[\w.-]+$/)
+        .default('belugabox/bento'),
+    // Service de mise à jour (Watchtower, mode HTTP) : sans lui, Bento
+    // signale les nouvelles versions sans pouvoir s'installer.
+    UPDATER_URL: z.string().url().optional(),
+    UPDATER_TOKEN: z.string().min(1).optional(),
 });
 
 export type Config = z.infer<typeof schema> & {

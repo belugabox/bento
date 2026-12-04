@@ -310,8 +310,10 @@ export class LibraryFiles {
                 if (!this.pdfConverting.has(fullPath)) {
                     this.pdfConverting.add(fullPath);
                     this.pdfQueue.push({ fullPath, key });
-                    void this.convertPdfs();
                 }
+                // Aussi pour une file arrêtée par le verrou d'une mise à
+                // jour (Bento pas relancé) : elle reprend.
+                void this.convertPdfs();
                 continue;
             }
             if (this.cache.get(fullPath)?.key === key) continue;
@@ -338,10 +340,15 @@ export class LibraryFiles {
         if (this.pdfRunning) return;
         this.pdfRunning = true;
         try {
+            // Mise à jour en cours : la file attend (gardée).
             for (
-                let job = this.pdfQueue.shift();
+                let job = this.scanner.tasks.locked
+                    ? undefined
+                    : this.pdfQueue.shift();
                 job;
-                job = this.pdfQueue.shift()
+                job = this.scanner.tasks.locked
+                    ? undefined
+                    : this.pdfQueue.shift()
             ) {
                 const name = path.basename(job.fullPath);
                 try {
@@ -364,6 +371,11 @@ export class LibraryFiles {
             this.pdfRunning = false;
         }
     };
+
+    /** Conversion de PDF en cours ou en attente. */
+    get pdfBusy() {
+        return this.pdfRunning || this.pdfQueue.length > 0;
+    }
 
     /** Attend la fin des conversions de PDF en cours (tests). */
     pdfConversions = async () => {

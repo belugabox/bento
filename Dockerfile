@@ -15,6 +15,9 @@ COPY apps/server/package.json ./apps/server/
 RUN pnpm install --frozen-lockfile
 
 COPY apps ./apps/
+# Commit de l'image (GitHub Actions), inscrit dans le client et le serveur.
+ARG BENTO_COMMIT=""
+ENV BENTO_COMMIT=$BENTO_COMMIT
 RUN pnpm run build
 
 # Étape 2 : image d'exécution
@@ -45,6 +48,9 @@ ENV MALLOC_ARENA_MAX=2
 # Utilisateur non privilégié (fourni par l'image node)
 RUN mkdir -p /config && chown -R node:node /app /config
 USER node
+
+ARG BENTO_COMMIT=""
+ENV BENTO_COMMIT=$BENTO_COMMIT
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD node -e "fetch('http://localhost:3001/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

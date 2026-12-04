@@ -1,7 +1,8 @@
 import path from 'node:path';
 
 import type { CompressionOptions } from '../archive/compress';
-import type { TaskList } from '../tasks';
+import { LOCKED_MESSAGE, type TaskList } from '../tasks';
+import { conflict } from '../tools/errors';
 import type { Logger } from '../tools/logger';
 import type { LibraryFiles } from './files';
 
@@ -36,6 +37,7 @@ export class CompressionQueue {
 
     /** Ajoute des fichiers (chemins vérifiés tout de suite). */
     add = (libraryId: number, paths: string[]) => {
+        if (this.tasks?.locked) throw conflict(LOCKED_MESSAGE);
         for (const path of paths) this.files.fullPath(libraryId, path);
         for (const path of paths) {
             const queued = this.jobs.some(
