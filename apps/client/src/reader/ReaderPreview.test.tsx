@@ -22,7 +22,7 @@ const zIndexOf = (element: Element) => {
     return 0;
 };
 
-const open = () =>
+const open = (onClose = vi.fn()) =>
     render(
         <MantineProvider>
             {/* Le bouton de l'éditeur qui a ouvert l'aperçu garde le focus. */}
@@ -34,7 +34,7 @@ const open = () =>
                 loadSizes={() => Promise.resolve([])}
                 sizesKey="Gantz T01"
                 mode="ltr"
-                onClose={vi.fn()}
+                onClose={onClose}
             />
         </MantineProvider>,
     );
@@ -66,5 +66,24 @@ describe('ReaderPreview', () => {
         expect(shownPage()).toBe('/page/2');
         press('ArrowRight');
         expect(shownPage()).toBe('/page/3');
+    });
+
+    it('closes only the page sheet on Escape, not the preview', async () => {
+        const onClose = vi.fn();
+        open(onClose);
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Planche des pages' }),
+        );
+        await screen.findByRole('dialog', { name: 'Pages' });
+
+        press('Escape');
+
+        await vi.waitFor(() =>
+            expect(screen.queryByRole('dialog', { name: 'Pages' })).toBeNull(),
+        );
+        expect(onClose).not.toHaveBeenCalled();
+        expect(
+            screen.getByRole('dialog', { name: 'Aperçu : Gantz T01' }),
+        ).toBeTruthy();
     });
 });
