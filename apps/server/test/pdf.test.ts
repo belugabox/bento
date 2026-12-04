@@ -1,5 +1,6 @@
 import AdmZip from 'adm-zip';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
@@ -7,6 +8,7 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { convertPdfToCbz, isPdf } from '../src/archive/pdf';
+import { pdfSkeleton } from '../src/archive/pdfSkeleton';
 import { setup } from './helpers';
 
 const jpeg = (color: string) =>
@@ -14,6 +16,14 @@ const jpeg = (color: string) =>
         create: { width: 60, height: 90, channels: 3, background: color },
     })
         .jpeg()
+        .toBuffer();
+
+/** Page « scannée » assez lourde pour rester sur le disque (plus de 64 Ko). */
+const heavyJpeg = () =>
+    sharp(randomBytes(300 * 400 * 3), {
+        raw: { width: 300, height: 400, channels: 3 },
+    })
+        .jpeg({ quality: 95 })
         .toBuffer();
 
 const png = () =>
@@ -83,6 +93,42 @@ describe('PDF drafts', () => {
         entries.forEach((entry, i) =>
             expect(entry.getData().equals(images[i]!)).toBe(true),
         );
+    });
+
+    it('reads large pages from the disk, whatever their length or line ends', async () => {
+        const images = await Promise.all([
+            heavyJpeg(),
+            heavyJpeg(),
+            heavyJpeg(),
+        ]);
+        let pdf = (await scanPdf(images)).toString('latin1');
+        // Longueur dans un autre objet, puis fin de ligne CRLF : deux façons
+        // d'écrire un flux que d'autres logiciels emploient.
+        const lengths = [...pdf.matchAll(/\/Length (\d+)/g)].filter(
+            (m) => Number(m[1]) > 64 * 1024,
+        );
+        expect(lengths).toHaveLength(3);
+        pdf = pdf.replace(lengths[0]![0], '/Length 999 0 R');
+        const second = pdf.indexOf('stream\n', pdf.indexOf(lengths[1]![0]));
+        pdf = `${pdf.slice(0, second)}stream\r\n${pdf.slice(second + 7)}`;
+        const file = path.join(dir, 'Gros.pdf');
+        await writeFile(file, Buffer.from(pdf, 'latin1'));
+
+        // Les images ne passent pas par pdf-lib.
+        const handle = await open(file, 'r');
+        try {
+            const { bytes } = await pdfSkeleton(handle);
+            expect(bytes.length).toBeLessThan(10 * 1024);
+        } finally {
+            await handle.close();
+        }
+
+        const entries = new AdmZip(await convertPdfToCbz(file)).getEntries();
+        expect(entries).toHaveLength(3);
+        entries.forEach((entry, i) =>
+            expect(entry.getData().equals(images[i]!)).toBe(true),
+        );
+        expect(await readdir(dir)).toEqual(['Gros.cbz']);
     });
 
     it('encodes a page that is not a JPEG, and turns a rotated page', async () => {

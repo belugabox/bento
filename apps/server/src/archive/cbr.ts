@@ -1,9 +1,9 @@
-import AdmZip from 'adm-zip';
-import { createExtractorFromData } from 'node-unrar-js';
-import { access, open, readFile, rename, unlink } from 'node:fs/promises';
+import { createExtractorFromFile } from 'node-unrar-js';
+import { access, open, readFile, rename, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
-import { writeZipFile } from './write';
+import { imageType } from './archive';
+import { createZipWriter } from './zipIndex';
 
 const ZIP_MAGIC = Buffer.from('PK');
 const RAR_MAGIC = Buffer.from('Rar!');
@@ -32,35 +32,60 @@ const exists = (filePath: string) =>
         () => false,
     );
 
+/** Extractions RAR une à la fois : `node-unrar-js` n'a qu'une instance. */
+let rarQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * Réécrit une archive RAR en ZIP vers `destPath`, de façon atomique : la
- * destination n'apparaît (ou n'est remplacée) qu'une fois complète.
+ * destination n'apparaît (ou n'est remplacée) qu'une fois complète. Le RAR
+ * est lu sur le disque à la demande et ses fichiers extraits un à un, à côté
+ * (fichier caché sans extension, ignoré des listes) : la mémoire ne dépend
+ * pas de la taille du tome.
  */
-const rarToZip = async (srcPath: string, destPath: string) => {
-    const file = await readFile(srcPath);
-    const data = new ArrayBuffer(file.byteLength);
-    new Uint8Array(data).set(file);
-    const extractor = await createExtractorFromData({ data });
-    const zip = new AdmZip();
-    // `files` est un générateur : il faut le parcourir pour extraire.
-    for (const file of extractor.extract().files) {
-        if (file.fileHeader.flags.directory || !file.extraction) continue;
-        zip.addFile(
-            file.fileHeader.name.replace(/\\/g, '/'),
-            Buffer.from(file.extraction),
-        );
-    }
-    if (zip.getEntries().length === 0) {
-        throw new Error('archive vide');
-    }
+const rarToZip = (srcPath: string, destPath: string) => {
+    const run = rarQueue
+        .catch(() => {})
+        .then(() => extractRar(srcPath, destPath));
+    rarQueue = run;
+    return run;
+};
 
+const extractRar = async (srcPath: string, destPath: string) => {
+    const dir = path.dirname(destPath);
+    const extracted = `.${path.basename(destPath)}.bento-entry`;
+    const extractedPath = path.join(dir, extracted);
     const tmpPath = `${destPath}.tmp`;
     try {
-        await writeZipFile(zip, tmpPath);
+        const extractor = await createExtractorFromFile({
+            filepath: srcPath,
+            targetPath: dir,
+            // Chaque fichier extrait au même endroit, lu puis remplacé : rien
+            // n'est écrit ailleurs, quel que soit son nom dans l'archive.
+            filenameTransform: () => extracted,
+        });
+        const writer = await createZipWriter(tmpPath);
+        let count = 0;
+        try {
+            // `files` est un générateur : chaque pas extrait un fichier.
+            for (const file of extractor.extract().files) {
+                if (file.fileHeader.flags.directory) continue;
+                const name = file.fileHeader.name.replace(/\\/g, '/');
+                const data = await readFile(extractedPath);
+                // Images déjà compressées : rangées telles quelles.
+                await writer.add(name, data, imageType(name) !== undefined);
+                count++;
+            }
+            if (count === 0) throw new Error('archive vide');
+            await writer.finish();
+        } finally {
+            await writer.close();
+        }
         await rename(tmpPath, destPath);
     } catch (error) {
         await unlink(tmpPath).catch(() => undefined);
         throw error;
+    } finally {
+        await rm(extractedPath, { force: true });
     }
 };
 
