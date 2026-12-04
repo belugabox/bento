@@ -4,13 +4,15 @@ import {
     mkdir,
     readFile,
     rm,
+    stat,
     utimes,
     writeFile,
 } from 'node:fs/promises';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { readProgress, users, volumes } from '../src/db/schema';
+import { isJunkEntry } from '../src/archive/archive';
+import { readProgress, settings, users, volumes } from '../src/db/schema';
 import { getSeries, listSeries } from '../src/library/catalog';
 import { coverFile, seriesKeyOf } from '../src/library/scanner';
 import { sessionCookie, setup, writeCbz } from './helpers';
@@ -27,6 +29,14 @@ beforeEach(async () => {
 afterEach(async () => {
     await ctx.cleanup();
 });
+
+/** Page JPEG d'une couleur (couvertures reconnaissables). */
+const jpeg = (color: string) =>
+    sharp({
+        create: { width: 60, height: 90, channels: 3, background: color },
+    })
+        .jpeg()
+        .toBuffer();
 
 const exists = (file: string) =>
     access(file).then(
@@ -181,6 +191,83 @@ describe('LibraryScanner', () => {
         const result = await ctx.scanner.scan(ctx.library.id);
 
         expect(result.added).toBe(1);
+    });
+
+    it('skips the files a Mac adds, and puts a cover.jpg first', async () => {
+        const zip = new AdmZip();
+        for (const page of ['P_0001.jpg', 'P_0002.jpg']) {
+            zip.addFile(page, await jpeg('#ff0000'));
+            // Fichier caché du Finder, à côté de chaque page.
+            zip.addFile(`__MACOSX/._${page}`, Buffer.alloc(163));
+        }
+        zip.addFile('.DS_Store', Buffer.alloc(10));
+        zip.addFile('Thumbs.db', Buffer.alloc(10));
+        // Rangée après les pages, comme dans un EPUB de Calibre.
+        zip.addFile('zz/cover.jpg', await jpeg('#0000ff'));
+        await mkdir(ctx.file('Gantz'), { recursive: true });
+        await writeFile(ctx.file('Gantz/Gantz T01.cbz'), zip.toBuffer());
+
+        await ctx.scanner.scan(ctx.library.id);
+
+        const [volume] = ctx.db.select().from(volumes).all();
+        expect(volume!.pageCount).toBe(3);
+        // Couverture : l'image bleue de « cover.jpg ».
+        const { dominant } = await sharp(
+            await readFile(coverFile(ctx.coversPath, volume!.id)),
+        ).stats();
+        expect(dominant.b).toBeGreaterThan(200);
+    });
+
+    it('keeps the pages of a path in « ./ »', () => {
+        expect(isJunkEntry('./P_0001.jpg')).toBe(false);
+        expect(isJunkEntry('./Tome 1/P_0001.jpg')).toBe(false);
+        expect(isJunkEntry('./.DS_Store')).toBe(true);
+        expect(isJunkEntry('Tome 1/._P_0001.jpg')).toBe(true);
+    });
+
+    it('rereads every volume once when the way archives are read changes', async () => {
+        await writeCbz(ctx.file('Gantz/Gantz T01.cbz'), { pages: 3 });
+        await ctx.scanner.scan(ctx.library.id);
+        // Lu par une ancienne version : nombre de pages faux, version absente.
+        ctx.db.update(volumes).set({ pageCount: 6 }).run();
+        ctx.db.delete(settings).run();
+
+        expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
+            updated: 1,
+        });
+        expect(ctx.db.select().from(volumes).get()!.pageCount).toBe(3);
+        // Une seule fois.
+        expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
+            updated: 0,
+        });
+    });
+
+    it('rereads again a volume that failed while every volume was reread', async () => {
+        const file = ctx.file('Gantz/Gantz T01.cbz');
+        await writeCbz(file, { pages: 3 });
+        const good = await readFile(file);
+        // Date à la milliseconde : remise à l'identique plus bas.
+        const when = new Date(Date.now() - 60_000);
+        await utimes(file, when, when);
+        await ctx.scanner.scan(ctx.library.id);
+        ctx.db.delete(settings).run();
+        // Illisible le temps de la relecture, sans changer de taille ni de
+        // date (celles que la base connaît).
+        await writeFile(file, Buffer.alloc(good.length));
+        await utimes(file, when, when);
+        expect((await stat(file)).mtimeMs).toBe(
+            ctx.db.select().from(volumes).get()!.mtimeMs,
+        );
+
+        expect((await ctx.scanner.scan(ctx.library.id)).errors).toHaveLength(1);
+        expect(ctx.db.select().from(volumes).all()).toHaveLength(1);
+
+        await writeFile(file, good);
+        await utimes(file, when, when);
+        expect(await ctx.scanner.scan(ctx.library.id)).toMatchObject({
+            updated: 1,
+            errors: [],
+        });
     });
 
     it('only rereads changed files and forgets deleted ones', async () => {

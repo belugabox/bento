@@ -234,6 +234,63 @@ describe('compression', () => {
         ).toEqual(['01.jpg', '02.jpg', 'ComicInfo.xml']);
     });
 
+    it('removes the files a Mac adds, even from a compressed volume', async () => {
+        const fullPath = await writeHeavyCbz('_draft/Gantz T01.cbz');
+        await compressArchive(fullPath, { quality: 90, maxHeight: 2400 });
+        const compressed = new AdmZip(fullPath);
+        const page = compressed.getEntry('01.jpg')!.getData();
+        // Fichiers du Finder ajoutés après coup (marque gardée).
+        compressed.addFile('__MACOSX/._01.jpg', Buffer.alloc(163));
+        compressed.addFile('.DS_Store', Buffer.alloc(10));
+        await writeFile(fullPath, compressed.toBuffer());
+
+        await compressArchive(fullPath, { quality: 90, maxHeight: 2400 });
+
+        const zip = new AdmZip(fullPath);
+        expect(zip.getEntries().map((e) => e.entryName)).toEqual([
+            '01.jpg',
+            '02.jpg',
+            'ComicInfo.xml',
+        ]);
+        // Pages recopiées telles quelles, réglages d'avant gardés.
+        expect(zip.getEntry('01.jpg')!.getData().equals(page)).toBe(true);
+        expect(zip.getZipComment()).toBe('bento:compressed q=90 h=2400');
+    });
+
+    it('removes the files a Mac adds even when the volume does not get smaller', async () => {
+        // Tome déjà compressé dont les pages, des PNG sans compression,
+        // étaient réduites par deflate : recopiées sans deflate, elles
+        // pèsent plus que le fichier du Finder retiré.
+        const zip = new AdmZip();
+        for (const name of ['01.png', '02.png']) {
+            zip.addFile(
+                name,
+                await sharp({
+                    create: {
+                        width: 400,
+                        height: 600,
+                        channels: 3,
+                        background: '#808080',
+                    },
+                })
+                    .png({ compressionLevel: 0 })
+                    .toBuffer(),
+            );
+        }
+        zip.addFile('.x', Buffer.alloc(1));
+        zip.addZipComment('bento:compressed q=90 h=2400');
+        await mkdir(ctx.file('_draft'), { recursive: true });
+        await writeFile(ctx.file('_draft/Spirale T01.cbz'), zip.toBuffer());
+
+        await compress('_draft/Spirale T01.cbz');
+
+        expect(
+            new AdmZip(ctx.file('_draft/Spirale T01.cbz'))
+                .getEntries()
+                .map((e) => e.entryName),
+        ).not.toContain('.x');
+    });
+
     it('leaves a file alone when it would not get smaller', async () => {
         await writeCbz(ctx.file('_draft/Spirale T01.cbz'));
         const fullPath = ctx.file('_draft/Spirale T01.cbz');

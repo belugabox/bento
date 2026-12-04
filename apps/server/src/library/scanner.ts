@@ -11,7 +11,7 @@ import { readComicInfo } from '../archive/comicInfo';
 import { parseVolumeFileName } from '../archive/fileName';
 import { COVER_QUALITY, COVER_SIZE, readImage } from '../archive/image';
 import type { Db } from '../db';
-import { libraries, series, volumes } from '../db/schema';
+import { libraries, series, settings, volumes } from '../db/schema';
 import { TaskList } from '../tasks';
 import type { Logger } from '../tools/logger';
 import { seriesAge } from './ageRating';
@@ -26,6 +26,15 @@ export type ScanResult = {
     removed: number;
     errors: { file: string; reason: string }[];
 };
+
+/**
+ * Version de la lecture des archives. Quand elle change (2 : fichiers du
+ * Finder ignorés, « cover.jpg » en premier), chaque tome est relu une fois au
+ * scan suivant, même si son fichier n'a pas bougé : sinon il garderait son
+ * nombre de pages et sa couverture. Gardée par bibliothèque dans `settings`.
+ */
+export const SCAN_FORMAT = 2;
+const scanFormatKey = (libraryId: number) => `scanFormat:${libraryId}`;
 
 type FoundArchive = {
     // Relatif à la bibliothèque, séparé par « / ».
@@ -193,12 +202,20 @@ export class LibraryScanner {
                 .map((v) => [v.file, v]),
         );
 
+        const format = this.db
+            .select({ value: settings.value })
+            .from(settings)
+            .where(eq(settings.key, scanFormatKey(libraryId)))
+            .get()?.value;
+        const reread = format !== SCAN_FORMAT;
+
         const kept: string[] = [];
         for (const [index, archive] of found.entries()) {
             task.progress(index, found.length);
             const previous = known.get(archive.file);
             if (
                 previous &&
+                !reread &&
                 previous.size === archive.size &&
                 previous.mtimeMs === archive.mtimeMs
             ) {
@@ -222,14 +239,32 @@ export class LibraryScanner {
                 result.errors.push({ file: archive.file, reason });
                 this.logger.warn(`Scan : ${archive.file} ignoré (${reason})`);
                 // Tome déjà connu, toujours là mais illisible cette fois : il
-                // garde sa fiche et la progression de chacun (relu au scan
-                // suivant). Seul un fichier disparu retire un tome.
-                if (previous) kept.push(archive.file);
+                // garde sa fiche et la progression de chacun. Seul un fichier
+                // disparu retire un tome. Date effacée : relu au scan suivant,
+                // même inchangé (relecture de tous les tomes, `SCAN_FORMAT`).
+                if (previous) {
+                    kept.push(archive.file);
+                    this.db
+                        .update(volumes)
+                        .set({ mtimeMs: 0 })
+                        .where(eq(volumes.id, previous.id))
+                        .run();
+                }
             }
         }
 
         result.removed = await this.removeMissing(libraryId, kept);
         this.refreshSeries(libraryId);
+        if (reread) {
+            this.db
+                .insert(settings)
+                .values({ key: scanFormatKey(libraryId), value: SCAN_FORMAT })
+                .onConflictDoUpdate({
+                    target: settings.key,
+                    set: { value: SCAN_FORMAT },
+                })
+                .run();
+        }
         this.db
             .update(libraries)
             .set({ lastScanAt: new Date() })

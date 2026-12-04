@@ -233,6 +233,8 @@ describe('CBR', () => {
                 { name: 'Été/001.jpg', data: Buffer.from('page un') },
                 { name: 'Été/002.jpg', data: Buffer.from('page deux') },
                 { name: 'ComicInfo.xml', data: Buffer.from('x'.repeat(500)) },
+                // Fichier du Finder : pas recopié.
+                { name: '__MACOSX/Été/._001.jpg', data: Buffer.alloc(163) },
             ]),
         );
 

@@ -239,7 +239,13 @@ export const Reader = ({
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             // Planche ouverte : Échap la ferme, les flèches n'y tournent rien.
-            if (thumbsOpened) return;
+            // Échap est traité ici et non par la fenêtre : fermée par Mantine
+            // (en phase de capture), elle laissait ce gestionnaire, relancé
+            // entre-temps, quitter aussi le lecteur.
+            if (thumbsOpened) {
+                if (event.key === 'Escape') setThumbsOpened(false);
+                return;
+            }
             if (event.key === 'Escape') {
                 onExit();
                 return;
@@ -761,6 +767,7 @@ export const Reader = ({
                 onClose={() => setThumbsOpened(false)}
                 title="Pages"
                 fullScreen
+                closeOnEscape={false}
                 styles={{
                     body: { paddingBottom: 'var(--mantine-spacing-xl)' },
                 }}

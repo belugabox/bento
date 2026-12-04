@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 
-import { imageType } from './archive';
+import { imageType, isJunkEntry } from './archive';
 import { MAX_ENTRY_BYTES, createZipWriter, entryTooLarge } from './zipIndex';
 
 const ZIP_MAGIC = Buffer.from('PK');
@@ -76,8 +76,11 @@ const extractRar = async (srcPath: string, destPath: string) => {
         try {
             // `files` est un générateur : chaque pas extrait un fichier.
             for (const file of extractor.extract().files) {
-                if (file.fileHeader.flags.directory) continue;
                 const name = file.fileHeader.name.replace(/\\/g, '/');
+                // Fichiers du Finder (`__MACOSX`…) : pas recopiés.
+                if (file.fileHeader.flags.directory || isJunkEntry(name)) {
+                    continue;
+                }
                 if ((await stat(extractedPath)).size > MAX_ENTRY_BYTES) {
                     throw entryTooLarge(name);
                 }

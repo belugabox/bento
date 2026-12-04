@@ -19,18 +19,49 @@ const IMAGE_TYPES: Record<string, string> = {
 export const imageType = (entryName: string) =>
     IMAGE_TYPES[path.extname(entryName).toLowerCase()];
 
-/** Pages d'une archive : ses images, dans l'ordre naturel des noms. */
+/**
+ * Fichier ajouté par un système, jamais une page : dossier `__MACOSX` et
+ * fichiers cachés du Finder d'un Mac (« ._P_0001.jpg », de 163 octets, à
+ * côté de chaque page ; « .DS_Store »), `Thumbs.db` de Windows. Un
+ * chemin en « ./001.jpg » reste une page.
+ */
+export const isJunkEntry = (entryName: string) => {
+    const parts = entryName
+        .split('/')
+        .filter((part) => part !== '' && part !== '.');
+    return (
+        parts.some((part) => part === '__MACOSX' || part.startsWith('.')) ||
+        parts.at(-1)?.toLowerCase() === 'thumbs.db'
+    );
+};
+
+/** Image nommée « cover » (« cover.jpg »), rangée à part des pages. */
+const isCover = (entryName: string) =>
+    /^cover\.[^./]+$/i.test(path.posix.basename(entryName));
+
+/**
+ * Pages d'une archive : ses images, dans l'ordre naturel des noms, la
+ * couverture (« cover.jpg ») en premier où qu'elle soit (un EPUB enregistré
+ * par Calibre la range après les pages).
+ */
 export const pageEntries = <
     T extends { entryName: string; isDirectory: boolean },
 >(
     entries: T[],
 ): T[] =>
     entries
-        .filter((entry) => !entry.isDirectory && imageType(entry.entryName))
-        .sort((a, b) =>
-            a.entryName.localeCompare(b.entryName, undefined, {
-                numeric: true,
-            }),
+        .filter(
+            (entry) =>
+                !entry.isDirectory &&
+                !isJunkEntry(entry.entryName) &&
+                imageType(entry.entryName),
+        )
+        .sort(
+            (a, b) =>
+                Number(isCover(b.entryName)) - Number(isCover(a.entryName)) ||
+                a.entryName.localeCompare(b.entryName, undefined, {
+                    numeric: true,
+                }),
         );
 
 const KNOWN_FORMATS: [Buffer, string][] = [
