@@ -1436,11 +1436,13 @@ export class LibraryFiles {
         options: CompressionOptions,
         // Gain minimal pour réécrire le tome (maintenance de nuit).
         minGain = 0,
+        onProgress?: (done: number, total: number) => void,
     ) => {
         const result = await compressArchive(
             this.fullPath(libraryId, relative),
             options,
             minGain,
+            onProgress,
         );
         if (result.compressedSize < result.originalSize && !isDraft(relative)) {
             await this.scanner.scan(libraryId);

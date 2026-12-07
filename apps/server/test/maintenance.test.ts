@@ -224,9 +224,19 @@ describe('night maintenance', () => {
             readError: null,
         });
         expect(rows().get('Gantz/Gantz T03.cbz')!.verifiedAt).not.toBeNull();
-        expect(status.verifyDue).toBe(0);
+        expect(status.verifyDue).toEqual({ count: 0, bytes: 0 });
         // Sauvegarde de la nuit.
         expect(status.last!.backup).toMatch(/-nuit\.db$/);
+        // Ce que le passage a traité : 4 compressions essayées, puis la
+        // vérification du tome sans gain.
+        expect(status.last).toMatchObject({ processed: 5, verified: 1 });
+        expect(status.last!.planned.count).toBe(5);
+        expect(status.history).toHaveLength(1);
+        // Vitesses mesurées et gain moyen, pour les estimations.
+        expect(status.stats.gainRatio).toBeGreaterThan(0);
+        expect(status.stats.gainRatio).toBeLessThan(1);
+        expect(status.verified).toBe(4);
+        expect(status.librarySize).toBeGreaterThan(0);
     });
 
     it('does not try again what has nothing to gain or failed', async () => {
@@ -281,7 +291,7 @@ describe('night maintenance', () => {
         expect(status.compressed).toBe(1);
         expect(status.remaining.count).toBe(0);
         // Pas encore relu en entier.
-        expect(status.verifyDue).toBe(1);
+        expect(status.verifyDue).toMatchObject({ count: 1 });
     });
 
     it('leaves a volume read in the last hour for later', async () => {
@@ -394,19 +404,81 @@ describe('night maintenance', () => {
             manual: false,
             night: '2026-12-08',
             end: 'done',
+            endsAt: new Date(2026, 11, 8, 6).getTime(),
         });
-        // Même nuit : rien de plus.
+        // Même nuit : rien de plus ; le prochain passage est demain.
         clock = new Date(2026, 11, 8, 4, 0);
         await nightly.tick();
         expect(runs).toBe(1);
+        expect((await nightly.status()).nextRunAt).toBe(
+            new Date(2026, 11, 9, 2).getTime(),
+        );
+        // Un passage à la main ne compte pas pour la nuit.
+        await nightly.runNow();
+        await nightly.idle();
+        expect(runs).toBe(2);
+        await nightly.tick();
+        expect(runs).toBe(2);
         // En journée : rien.
         clock = new Date(2026, 11, 8, 12, 0);
         await nightly.tick();
-        expect(runs).toBe(1);
+        expect(runs).toBe(2);
         // La nuit suivante.
         clock = new Date(2026, 11, 9, 2, 0);
         await nightly.tick();
-        expect(runs).toBe(2);
+        expect(runs).toBe(3);
+        const { history } = await nightly.status();
+        expect(history.map((report) => report.manual)).toEqual([
+            false,
+            true,
+            false,
+        ]);
+    });
+
+    it('is not due when disabled, and due now inside the window', async () => {
+        const maintenance = maintenanceOf();
+        expect((await maintenance.status()).nextRunAt).toBeNull();
+        settings.update({ maintenance: { enabled: true } });
+        expect((await maintenance.status()).nextRunAt).toBe(clock.getTime());
+        clock = new Date(2026, 11, 8, 12, 0);
+        expect((await maintenance.status()).nextRunAt).toBe(
+            new Date(2026, 11, 9, 2).getTime(),
+        );
+    });
+
+    it('shows the step and the pages of the volume in progress', async () => {
+        await writeHeavyCbz('Gantz/Gantz T01.cbz');
+        await ctx.scanner.scan(ctx.library.id);
+        const maintenance = maintenanceOf();
+        const seen: unknown[] = [];
+        const compress = ctx.files.compress;
+        ctx.files.compress = async (
+            libraryId,
+            relative,
+            options,
+            minGain,
+            onProgress,
+        ) =>
+            compress(libraryId, relative, options, minGain, (done, total) => {
+                onProgress?.(done, total);
+                seen.push(
+                    maintenance
+                        .status()
+                        .then((status) => status.running?.current),
+                );
+            });
+
+        await maintenance.runNow();
+        await maintenance.idle();
+
+        const steps = await Promise.all(seen);
+        expect(steps.at(-1)).toMatchObject({
+            step: 'compress',
+            path: 'Gantz/Gantz T01.cbz',
+            done: 2,
+            total: 2,
+        });
+        expect(steps[0]).toMatchObject({ step: 'compress', done: 2, total: 2 });
     });
 
     it('stops at the end of the window', async () => {

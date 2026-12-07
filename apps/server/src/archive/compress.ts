@@ -221,13 +221,18 @@ export const compressArchive = (
     options: CompressionOptions,
     // Gain minimal (part de la taille) pour réécrire le tome.
     minGain = 0,
+    // Avancement : fichiers de l'archive traités, sur le total.
+    onProgress?: (done: number, total: number) => void,
 ): Promise<CompressionResult> =>
-    withFileLock(fullPath, () => compressPages(fullPath, options, minGain));
+    withFileLock(fullPath, () =>
+        compressPages(fullPath, options, minGain, onProgress),
+    );
 
 const compressPages = async (
     fullPath: string,
     options: CompressionOptions,
     minGain: number,
+    onProgress?: (done: number, total: number) => void,
 ): Promise<CompressionResult> => {
     await resumeReplace(fullPath);
     const original = await stat(fullPath);
@@ -299,6 +304,7 @@ const compressPages = async (
                     // Images déjà compressées : rangées telles quelles (sans deflate).
                     await output.add(name, content, pages.has(entry.entryName));
                 }
+                onProgress?.(start + batch.length, entries.length);
             }
             if (changed === 0 && junk === 0) {
                 return { originalSize, compressedSize: originalSize };

@@ -213,23 +213,34 @@ export const readArchive = async (
  * inhabituelle passe par AdmZip (qui vérifie aussi les CRC), refusée
  * au-delà de `maxInMemory`.
  */
-export const verifyArchive = async (fullPath: string, maxInMemory: number) => {
+export const verifyArchive = async (
+    fullPath: string,
+    maxInMemory: number,
+    // Avancement : fichiers de l'archive lus, sur le total.
+    onProgress?: (done: number, total: number) => void,
+) => {
     const entries = await readZipEntries(fullPath).catch(() => undefined);
     if (
         !entries ||
         (await descriptorsLost(fullPath, entries).catch(() => true))
     ) {
-        for (const entry of await readArchive(fullPath, maxInMemory)) {
+        const all = await readArchive(fullPath, maxInMemory);
+        for (const [i, entry] of all.entries()) {
             if (!entry.isDirectory) await entry.getData();
+            onProgress?.(i + 1, all.length);
         }
         return;
     }
-    for (const entry of entries) {
-        if (entry.isDirectory) continue;
-        const data = await readZipEntry(fullPath, entry);
-        if (crc32(data) !== entry.crc) {
-            throw new Error(`« ${entry.entryName} » est abîmé (CRC différent)`);
+    for (const [i, entry] of entries.entries()) {
+        if (!entry.isDirectory) {
+            const data = await readZipEntry(fullPath, entry);
+            if (crc32(data) !== entry.crc) {
+                throw new Error(
+                    `« ${entry.entryName} » est abîmé (CRC différent)`,
+                );
+            }
         }
+        onProgress?.(i + 1, entries.length);
     }
 };
 
