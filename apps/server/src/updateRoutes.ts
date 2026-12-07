@@ -29,6 +29,11 @@ export type UpdateDeps = {
     restart?: () => void;
     /** Tâches en cours qu'une mise à jour couperait. */
     busy: () => string[];
+    /**
+     * Tâches qui s'arrêtent à la demande (maintenance de nuit) : arrêt
+     * demandé avant de vérifier `busy`, pour qu'un nouvel essai passe.
+     */
+    interrupt?: () => void;
     /** Plus aucune tâche ne démarre (`busy` ne vérifie qu'un instant). */
     lock: (ms: number) => void;
     unlock: () => void;
@@ -55,6 +60,7 @@ export const createUpdateRoutes = ({
     updater,
     restart,
     busy,
+    interrupt,
     lock,
     unlock,
     backup,
@@ -67,6 +73,7 @@ export const createUpdateRoutes = ({
     const locked = async <T>(ms: number, run: () => Promise<T>) => {
         lock(ms);
         try {
+            interrupt?.();
             refusedIfBusy(busy());
             return await run();
         } catch (error) {

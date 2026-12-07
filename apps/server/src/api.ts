@@ -936,6 +936,7 @@ export const createApi = ({
                     ...(compression.busy ? ['compressions en attente'] : []),
                     ...(files.pdfBusy ? ['conversion de PDF'] : []),
                 ],
+                interrupt: maintenance.interrupt,
                 lock: scanner.tasks.lock,
                 unlock: scanner.tasks.unlock,
                 backup: (label) =>

@@ -25,10 +25,12 @@ import {
 import { CompressionQueue } from '../src/library/compression';
 import {
     BUSY_WAIT_MS,
+    INTERRUPT_PAUSE_MS,
     NightMaintenance,
     windowOf,
 } from '../src/library/maintenance';
 import { SettingsStore } from '../src/settings';
+import type { TaskList } from '../src/tasks';
 import {
     NIGHTLY_KEPT,
     NIGHTLY_LABEL,
@@ -548,6 +550,77 @@ describe('night maintenance', () => {
         const status = await maintenance.status();
         expect(status.last).toMatchObject({ end: 'stopped', compressed: 1 });
         expect(status.remaining.count).toBe(1);
+    });
+});
+
+describe('maintenance and updates', () => {
+    it('does not stay running when its task cannot start', async () => {
+        const maintenance = maintenanceOf({
+            tasks: {
+                locked: false,
+                start: () => {
+                    throw new Error('verrou posé entre-temps');
+                },
+            } as unknown as TaskList,
+        });
+
+        await maintenance.runNow();
+
+        expect((await maintenance.status()).running).toBeNull();
+        // Un nouvel essai n'est pas refusé (« tourne déjà »).
+        await expect(maintenance.runNow()).resolves.toBeTruthy();
+    });
+
+    it('stops after the volume in progress when an update is asked, and waits before going on', async () => {
+        await writeHeavyCbz('Gantz/Gantz T01.cbz');
+        await writeHeavyCbz('Gantz/Gantz T02.cbz');
+        await ctx.scanner.scan(ctx.library.id);
+        settings.update({ maintenance: { enabled: true } });
+        const maintenance = maintenanceOf();
+        const api = createApi({
+            db: ctx.db,
+            logger: silent,
+            version: '1.0.0',
+            scanner: ctx.scanner,
+            pages: ctx.pages,
+            coversPath: ctx.coversPath,
+            files: ctx.files,
+            covers: ctx.covers,
+            wikipedia: ctx.wikipedia,
+            auth: authDeps(),
+            settings,
+            compression: queue,
+            maintenance,
+            updates: { restart: () => {} },
+        });
+        const admin = sessionCookie(ctx.db, 'admin');
+        let answer: Response | undefined;
+        const compress = ctx.files.compress;
+        ctx.files.compress = async (...args) => {
+            // Redémarrage demandé pendant la compression du premier tome.
+            answer ??= await api.request('/update/restart', {
+                method: 'POST',
+                headers: { Cookie: admin },
+            });
+            return compress(...args);
+        };
+
+        await maintenance.tick();
+
+        expect(answer!.status).toBe(400);
+        expect((await answer!.json()).message).toMatch(
+            /s’arrête après le tome en cours/,
+        );
+        const status = await maintenance.status();
+        expect(status.last).toMatchObject({ end: 'locked', compressed: 1 });
+        // Le verrou levé (refus), la nuit ne reprend pas tout de suite…
+        expect(ctx.scanner.tasks.locked).toBe(false);
+        await maintenance.tick();
+        expect((await maintenance.status()).last!.compressed).toBe(1);
+        // … mais après la pause.
+        clock = new Date(clock.getTime() + INTERRUPT_PAUSE_MS);
+        await maintenance.tick();
+        expect((await maintenance.status()).history).toHaveLength(2);
     });
 });
 

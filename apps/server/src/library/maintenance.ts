@@ -47,6 +47,12 @@ const MAX_IN_MEMORY = 300 * 1024 * 1024;
 const TICK_MS = 60_000;
 /** Attente quand des compressions demandées par l'admin tournent. */
 export const BUSY_WAIT_MS = 60_000;
+/**
+ * Pause après une interruption par une mise à jour : le temps de
+ * réessayer (la mise à jour est refusée tant que le tome en cours n'est pas
+ * fini), ou celui du verrou d'une mise à jour.
+ */
+export const INTERRUPT_PAUSE_MS = 15 * 60_000;
 /** Passages gardés dans l'historique. */
 export const HISTORY_KEPT = 10;
 // Bilan gardé dans la table `settings`.
@@ -250,7 +256,12 @@ export class NightMaintenance {
         (MaintenanceReport & { current: CurrentWork | null }) | null = null;
     // Mesures du passage en cours (ajoutées à celles gardées).
     private passStats = emptyStats();
-    private stopRequested = false;
+    // Arrêt demandé (« Arrêter », ou une mise à jour de Bento), après le
+    // fichier en cours.
+    private stopRequested: 'stopped' | 'locked' | null = null;
+    private task: ReturnType<TaskList['start']> | undefined;
+    /** Après une interruption par une mise à jour : pas de reprise avant. */
+    private pausedUntil = 0;
 
     constructor(
         private readonly deps: {
@@ -663,10 +674,19 @@ export class NightMaintenance {
             end: null,
             current: null,
         };
+        // Tâche d'abord : refusée pendant le verrou d'une mise à jour, le
+        // passage n'a alors jamais commencé.
+        let task: ReturnType<TaskList['start']>;
+        try {
+            task = tasks.start('Maintenance');
+        } catch (error) {
+            logger?.warn(`Maintenance non lancée : ${message(error)}`);
+            return;
+        }
+        this.task = task;
         this.current = report;
         this.passStats = emptyStats();
-        this.stopRequested = false;
-        const task = tasks.start('Maintenance');
+        this.stopRequested = null;
         const before = this.saved();
         const persist = () => {
             const { current: _current, ...done } = report;
@@ -677,7 +697,7 @@ export class NightMaintenance {
             });
         };
         const stopReason = (): MaintenanceEnd | null => {
-            if (this.stopRequested) return 'stopped';
+            if (this.stopRequested) return this.stopRequested;
             if (deadline !== null && this.now().getTime() >= deadline) {
                 return 'window';
             }
@@ -778,6 +798,7 @@ export class NightMaintenance {
             report.endedAt = this.now().getTime();
             persist();
             task.finish();
+            this.task = undefined;
             this.current = null;
             this.passStats = emptyStats();
             logger?.info(
@@ -797,6 +818,7 @@ export class NightMaintenance {
     /** Appelé chaque minute : un passage par nuit, dans la plage. */
     tick = async () => {
         if (this.current || this.deps.offline) return;
+        if (this.now().getTime() < this.pausedUntil) return;
         const { enabled, startHour, endHour } =
             this.deps.settings.get().maintenance;
         if (!enabled || this.deps.tasks.locked) return;
@@ -835,8 +857,22 @@ export class NightMaintenance {
 
     /** « Arrêter » : après le fichier en cours. */
     stopRun = async () => {
-        if (this.current) this.stopRequested = true;
+        if (this.current) this.stopRequested = 'stopped';
         return this.status();
+    };
+
+    /**
+     * Mise à jour (ou redémarrage) demandée : le passage s'arrête après le
+     * fichier en cours (jamais au milieu d'une réécriture), et ne reprend
+     * pas avant `INTERRUPT_PAUSE_MS` ; le passage de la nuit reprend après
+     * le redémarrage (fin « locked »). Rend vrai si un passage tournait.
+     */
+    interrupt = () => {
+        this.pausedUntil = this.now().getTime() + INTERRUPT_PAUSE_MS;
+        if (!this.current) return false;
+        this.stopRequested = 'locked';
+        this.task?.rename('Maintenance (s’arrête après le tome en cours)');
+        return true;
     };
 
     /** Passage en cours fini (tests). */
