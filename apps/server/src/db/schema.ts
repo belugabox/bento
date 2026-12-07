@@ -465,3 +465,35 @@ export const settings = sqliteTable('settings', {
     key: text('key').primaryKey(),
     value: text('value', { mode: 'json' }).notNull(),
 });
+
+/**
+ * Maintenance de nuit : ce qu'on sait de chaque CBZ (tome publié ou
+ * brouillon), pour ne pas tout relire chaque nuit. Une ligne vaut pour la
+ * date du fichier qu'elle a vue (`mtimeMs`) : un fichier changé est revu.
+ */
+export const maintenanceFiles = sqliteTable(
+    'maintenance_files',
+    {
+        libraryId: integer('library_id')
+            .notNull()
+            .references(() => libraries.id, { onDelete: 'cascade' }),
+        // Chemin relatif à la bibliothèque, séparé par « / ».
+        path: text('path').notNull(),
+        mtimeMs: real('mtime_ms').notNull(),
+        size: integer('size').notNull(),
+        // Compression faite (marque dans l'archive), sans gain suffisant, ou
+        // en échec ; null : à faire.
+        compression: text('compression', {
+            enum: ['done', 'no-gain', 'failed'],
+        }),
+        // Marque de l'archive (« bento:compressed q=90 h=2400 ») pour une
+        // compression faite, réglages essayés sinon.
+        options: text('options'),
+        error: text('error'),
+        // Dernière lecture complète réussie (CRC), et erreur de lecture.
+        verifiedAt: integer('verified_at', { mode: 'timestamp_ms' }),
+        readError: text('read_error'),
+        updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.libraryId, t.path] })],
+);

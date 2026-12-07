@@ -1,6 +1,7 @@
 import AdmZip from 'adm-zip';
 import { open, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { crc32 } from 'node:zlib';
 
 import { notFound, unprocessable } from '../tools/errors';
 import { readImage } from './image';
@@ -203,6 +204,44 @@ export const readArchive = async (
         getData: async () => entry.getData(),
         getStart: async (bytes) => entry.getData().subarray(0, bytes),
     }));
+};
+
+/**
+ * Lit tout le contenu d'une archive, entrée par entrée, et vérifie chacune
+ * contre son CRC : une archive abîmée (disque, copie interrompue) lève une
+ * erreur qui dit où. Une seule entrée en mémoire à la fois ; une archive
+ * inhabituelle passe par AdmZip (qui vérifie aussi les CRC), refusée
+ * au-delà de `maxInMemory`.
+ */
+export const verifyArchive = async (
+    fullPath: string,
+    maxInMemory: number,
+    // Avancement : fichiers de l'archive lus, sur le total.
+    onProgress?: (done: number, total: number) => void,
+) => {
+    const entries = await readZipEntries(fullPath).catch(() => undefined);
+    if (
+        !entries ||
+        (await descriptorsLost(fullPath, entries).catch(() => true))
+    ) {
+        const all = await readArchive(fullPath, maxInMemory);
+        for (const [i, entry] of all.entries()) {
+            if (!entry.isDirectory) await entry.getData();
+            onProgress?.(i + 1, all.length);
+        }
+        return;
+    }
+    for (const [i, entry] of entries.entries()) {
+        if (!entry.isDirectory) {
+            const data = await readZipEntry(fullPath, entry);
+            if (crc32(data) !== entry.crc) {
+                throw new Error(
+                    `« ${entry.entryName} » est abîmé (CRC différent)`,
+                );
+            }
+        }
+        onProgress?.(i + 1, entries.length);
+    }
 };
 
 type OpenArchive = { mtimeMs: number; pages: ArchiveEntry[] };

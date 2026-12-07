@@ -424,6 +424,28 @@ export class LibraryFiles {
         return count;
     };
 
+    /** CBZ des brouillons, avec leur taille et leur date (maintenance). */
+    draftArchives = async (libraryId: number) => {
+        const library = this.library(libraryId);
+        const archives = await this.archivesUnder(
+            library.path,
+            path.join(library.path, DRAFT_FOLDER),
+        );
+        const found: { path: string; size: number; mtimeMs: number }[] = [];
+        for (const archive of archives) {
+            if (path.extname(archive.path).toLowerCase() !== '.cbz') continue;
+            const info = await stat(archive.fullPath).catch(() => undefined);
+            if (info) {
+                found.push({
+                    path: archive.path,
+                    size: info.size,
+                    mtimeMs: info.mtimeMs,
+                });
+            }
+        }
+        return found;
+    };
+
     /** Archives (.cbz, .cbr, .pdf) sous un dossier, triées par chemin. */
     private archivesUnder = async (libraryPath: string, dir: string) => {
         const entries = await readdir(dir, {
@@ -1412,10 +1434,15 @@ export class LibraryFiles {
         libraryId: number,
         relative: string,
         options: CompressionOptions,
+        // Gain minimal pour réécrire le tome (maintenance de nuit).
+        minGain = 0,
+        onProgress?: (done: number, total: number) => void,
     ) => {
         const result = await compressArchive(
             this.fullPath(libraryId, relative),
             options,
+            minGain,
+            onProgress,
         );
         if (result.compressedSize < result.originalSize && !isDraft(relative)) {
             await this.scanner.scan(libraryId);

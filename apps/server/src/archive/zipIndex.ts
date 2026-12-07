@@ -45,6 +45,8 @@ export type ZipEntry = {
     method: number;
     compressedSize: number;
     size: number;
+    /** CRC-32 du contenu décompressé (vérification de l'archive). */
+    crc: number;
     /** Position de l'en-tête local dans le fichier. */
     offset: number;
 };
@@ -133,6 +135,7 @@ const parseEntries = (directory: Buffer, count: number) => {
             method: directory.readUInt16LE(i + 10),
             compressedSize: directory.readUInt32LE(i + 20),
             size: directory.readUInt32LE(i + 24),
+            crc: directory.readUInt32LE(i + 16),
             offset: directory.readUInt32LE(i + 42),
         };
         applyZip64(

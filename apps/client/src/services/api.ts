@@ -388,7 +388,14 @@ export const saveSettings = (changes: {
     sheetRefresh?: boolean;
     sheetRefreshMinutes?: number;
     readByPercent?: number;
+    maintenance?: Partial<Settings['maintenance']>;
 }) => json(api.settings.$put({ json: changes }));
+
+/** Maintenance de nuit : état, « Lancer maintenant », « Arrêter ». */
+export const fetchMaintenance = () => json(api.maintenance.$get());
+export type MaintenanceStatus = Awaited<ReturnType<typeof fetchMaintenance>>;
+export const runMaintenance = () => json(api.maintenance.run.$post());
+export const stopMaintenance = () => json(api.maintenance.stop.$post());
 
 /** Mise à jour des fiches liées, la nuit : état, et « Lancer maintenant ». */
 export const fetchSheetRefresh = () => json(api.metadata.refresh.$get());
