@@ -25,13 +25,13 @@ import type { Logger } from '../tools/logger';
 import type { CompressionQueue } from './compression';
 import type { LibraryFiles } from './files';
 
-/** Gain minimal (part de la taille) pour qu'un tome soit réécrit. */
-export const MIN_GAIN = 0.1;
 /**
- * Gain estimé (quelques pages) sous lequel le tome n'est même pas
- * compressé : l'estimation peut se tromper un peu, d'où la marge.
+ * Gain minimal (part de la taille) pour qu'un tome soit réécrit, estimé
+ * d'abord sur quelques pages (sinon le tome n'est même pas compressé),
+ * puis obtenu. Un tome estimé un peu sous le seuil est laissé : peu de
+ * place en jeu, et la nuit n'est pas passée à compresser pour rien.
  */
-export const MIN_ESTIMATED_GAIN = 0.05;
+export const MIN_GAIN = 0.1;
 /** Chaque archive est relue en entier (CRC) une fois par mois. */
 export const VERIFY_EVERY_MS = 30 * 24 * 3600_000;
 /** Un tome lu depuis moins longtemps attend : quelqu'un le lit peut-être. */
@@ -397,7 +397,7 @@ export class NightMaintenance {
             }
             if (
                 estimate.compressedSize >
-                estimate.originalSize * (1 - MIN_ESTIMATED_GAIN)
+                estimate.originalSize * (1 - MIN_GAIN)
             ) {
                 this.writeRow(file, {
                     compression: 'no-gain',
