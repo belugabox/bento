@@ -53,10 +53,11 @@ const noisyPng = (width: number, height: number) =>
         .png()
         .toBuffer();
 
-const writeHeavyCbz = async (relative: string, height = 1200) => {
+// Petites pages : la compression reste rapide, même sur la CI.
+const writeHeavyCbz = async (relative: string, height = 600) => {
     const zip = new AdmZip();
-    zip.addFile('01.png', await noisyPng(300, height));
-    zip.addFile('02.png', await noisyPng(300, 400));
+    zip.addFile('01.png', await noisyPng(150, height));
+    zip.addFile('02.png', await noisyPng(150, 200));
     const fullPath = ctx.file(relative);
     await mkdir(path.dirname(fullPath), { recursive: true });
     await writeFile(fullPath, zip.toBuffer());
@@ -170,9 +171,9 @@ describe('archive verification', () => {
 
 describe('night maintenance', () => {
     it('compresses the biggest volumes first, published and drafts', async () => {
-        await writeHeavyCbz('Gantz/Gantz T01.cbz', 600);
-        await writeHeavyCbz('Gantz/Gantz T02.cbz', 1800);
-        await writeHeavyCbz('_draft/Akira/Akira T01.cbz', 1200);
+        await writeHeavyCbz('Gantz/Gantz T01.cbz', 300);
+        await writeHeavyCbz('Gantz/Gantz T02.cbz', 900);
+        await writeHeavyCbz('_draft/Akira/Akira T01.cbz', 600);
         // Pages minuscules : rien à gagner.
         await writeCbz(ctx.file('Gantz/Gantz T03.cbz'));
         await ctx.scanner.scan(ctx.library.id);
