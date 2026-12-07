@@ -61,6 +61,7 @@ import {
     updateGenre,
 } from './library/genres';
 import { setSeriesLists } from './library/lists';
+import { NightMaintenance } from './library/maintenance';
 import {
     countToClassify,
     listManagedSeries,
@@ -86,6 +87,7 @@ import { SEARCHED_SITES, answerProposal } from './library/sheetProposals';
 import { SheetRefresher } from './library/sheetRefresh';
 import { sheetSeen } from './library/sheets';
 import { readCover } from './library/smallCovers';
+import { createMaintenanceRoutes } from './maintenanceRoutes';
 import { Bedetheque } from './metadata/bedetheque';
 import { MangaNews } from './metadata/mangaNews';
 import {
@@ -103,6 +105,7 @@ import { createSuggestionRoutes } from './suggestionRoutes';
 import { AppError, badRequest, notFound } from './tools/errors';
 import type { Logger } from './tools/logger';
 import { zValidator } from './tools/validator';
+import { NIGHTLY_LABEL } from './update/backup';
 import { backupDatabase } from './update/backup';
 import { ReleaseChecker } from './update/releases';
 import type { ContainerUpdater } from './update/updater';
@@ -133,6 +136,8 @@ export type ApiDeps = {
     compression?: CompressionQueue;
     /** Pages réduites à la largeur d'un écran (à côté des couvertures). */
     resizedPages?: ResizedPages;
+    /** Maintenance de nuit (lancée par `main`). */
+    maintenance?: NightMaintenance;
     /**
      * Mise à jour depuis l'interface : versions publiées (GitHub par
      * défaut), service de mise à jour et redémarrage s'ils sont possibles,
@@ -285,6 +290,21 @@ export const createApi = ({
         path.join(path.dirname(coversPath), 'pages'),
     ),
     updates = {},
+    maintenance = new NightMaintenance({
+        db,
+        files,
+        settings,
+        tasks: scanner.tasks,
+        compression,
+        backup: () =>
+            backupDatabase(
+                db,
+                updates.backupsPath ??
+                    path.join(path.dirname(coversPath), 'backups'),
+                NIGHTLY_LABEL,
+            ),
+        logger,
+    }),
     auth,
 }: ApiDeps) =>
     new Hono<AuthEnv>()
@@ -913,11 +933,7 @@ export const createApi = ({
                 restart: updates.restart,
                 busy: () => [
                     ...scanner.tasks.list().map((task) => task.label),
-                    ...(compression
-                        .status()
-                        .jobs.some((job) => job.state === 'pending')
-                        ? ['compressions en attente']
-                        : []),
+                    ...(compression.busy ? ['compressions en attente'] : []),
                     ...(files.pdfBusy ? ['conversion de PDF'] : []),
                 ],
                 lock: scanner.tasks.lock,
@@ -934,6 +950,8 @@ export const createApi = ({
         )
         // Suggestions (module à part).
         .route('/suggestions', createSuggestionRoutes(db))
+        // Maintenance de nuit (module à part).
+        .route('/maintenance', createMaintenanceRoutes(maintenance))
         .route('/', createSeriesFileRoutes(files))
         .route('/', createInvitationRoutes(db, settings))
         // Nombre de séries en attente (pastille de l'en-tête).

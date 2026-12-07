@@ -11,6 +11,7 @@ import {
     SHEET_FIELDS,
     type SheetField,
 } from './metadata/sourceLink';
+import { badRequest } from './tools/errors';
 
 const ageStepsSchema = z
     .array(z.number().int().min(0).max(21))
@@ -25,6 +26,19 @@ const sourcePrioritySchema = z.object(
         SHEET_FIELDS.map((field) => [field, siteSchema]),
     ) as unknown as Record<SheetField, typeof siteSchema>,
 );
+
+// Maintenance de nuit : compression des tomes, sauvegarde, vérifications.
+const maintenanceSchema = z
+    .object({
+        enabled: z.boolean(),
+        // Plage horaire (heures de l'appareil du serveur) ; 23 à 5 passe
+        // minuit.
+        startHour: z.number().int().min(0).max(23),
+        endHour: z.number().int().min(0).max(23),
+    })
+    .refine((m) => m.startHour !== m.endHour, {
+        message: 'La plage horaire doit durer au moins une heure',
+    });
 
 const appearanceSchema = z.object({
     // Mode et couleur de l'appli tant que l'appareil n'a pas les siens.
@@ -61,6 +75,7 @@ export const settingsSchema = z.object({
     readByPercent: z.number().int().min(1).max(100),
     // Les lecteurs invitent (comptes validés ensuite par l'admin).
     readersCanInvite: z.boolean(),
+    maintenance: maintenanceSchema,
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
@@ -77,6 +92,14 @@ export const settingsUpdateSchema = z.object({
     sheetRefreshMinutes: settingsSchema.shape.sheetRefreshMinutes.optional(),
     readByPercent: settingsSchema.shape.readByPercent.optional(),
     readersCanInvite: settingsSchema.shape.readersCanInvite.optional(),
+    maintenance: z
+        .object({
+            enabled: z.boolean(),
+            startHour: z.number().int().min(0).max(23),
+            endHour: z.number().int().min(0).max(23),
+        })
+        .partial()
+        .optional(),
 });
 
 export type SettingsUpdate = z.infer<typeof settingsUpdateSchema>;
@@ -92,6 +115,7 @@ export const defaultSettings = (scanIntervalMinutes = 30): Settings => ({
     sheetRefreshMinutes: 10,
     readByPercent: 10,
     readersCanInvite: false,
+    maintenance: { enabled: false, startHour: 2, endHour: 6 },
 });
 
 const KEY = 'settings';
@@ -130,6 +154,10 @@ export class SettingsStore {
                 ...this.defaults.sourcePriority,
                 ...saved.sourcePriority,
             },
+            maintenance: {
+                ...this.defaults.maintenance,
+                ...saved.maintenance,
+            },
         };
         const parsed = settingsSchema.safeParse(merged);
         return parsed.success ? parsed.data : this.defaults;
@@ -137,7 +165,7 @@ export class SettingsStore {
 
     update = (changes: SettingsUpdate): Settings => {
         const current = this.get();
-        const next = settingsSchema.parse({
+        const parsed = settingsSchema.safeParse({
             ...current,
             ...changes,
             compression: { ...current.compression, ...changes.compression },
@@ -146,7 +174,15 @@ export class SettingsStore {
                 ...current.sourcePriority,
                 ...changes.sourcePriority,
             },
+            maintenance: { ...current.maintenance, ...changes.maintenance },
         });
+        // Valeurs valides une à une, mais pas ensemble (plage horaire vide).
+        if (!parsed.success) {
+            throw badRequest(
+                parsed.error.issues[0]?.message ?? 'Réglages invalides',
+            );
+        }
+        const next = parsed.data;
         this.db
             .insert(settingsTable)
             .values({ key: KEY, value: next })

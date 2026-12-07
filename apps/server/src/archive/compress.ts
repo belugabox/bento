@@ -32,7 +32,7 @@ const SAMPLE_FILES = 3;
  * ses réglages : « bento:compressed q=90 h=2400 » (h=0 : taille gardée).
  */
 const MARK = /^bento:compressed q=(\d+) h=(\d+)$/;
-const markOf = ({ quality, maxHeight }: CompressionOptions) =>
+export const markOf = ({ quality, maxHeight }: CompressionOptions) =>
     `bento:compressed q=${quality} h=${maxHeight ?? 0}`;
 
 /**
@@ -41,9 +41,15 @@ const markOf = ({ quality, maxHeight }: CompressionOptions) =>
  */
 export const alreadyCompressed = async (
     fullPath: string,
+    options: CompressionOptions,
+) => markSatisfies(await readZipComment(fullPath).catch(() => ''), options);
+
+/** La marque (commentaire de l'archive) vaut-elle ces réglages ? */
+export const markSatisfies = (
+    comment: string,
     { quality, maxHeight }: CompressionOptions,
 ) => {
-    const mark = MARK.exec(await readZipComment(fullPath).catch(() => ''));
+    const mark = MARK.exec(comment);
     if (!mark) return false;
     const markHeight = Number(mark[2]) || null;
     return (
@@ -213,12 +219,15 @@ export const estimateCompression = async (
 export const compressArchive = (
     fullPath: string,
     options: CompressionOptions,
+    // Gain minimal (part de la taille) pour réécrire le tome.
+    minGain = 0,
 ): Promise<CompressionResult> =>
-    withFileLock(fullPath, () => compressPages(fullPath, options));
+    withFileLock(fullPath, () => compressPages(fullPath, options, minGain));
 
 const compressPages = async (
     fullPath: string,
     options: CompressionOptions,
+    minGain: number,
 ): Promise<CompressionResult> => {
     await resumeReplace(fullPath);
     const original = await stat(fullPath);
@@ -302,9 +311,13 @@ const compressPages = async (
         } finally {
             await output.close();
         }
-        // Pas plus petit : gardé, sauf pour en retirer les fichiers
-        // parasites (la marque de compression peut peser plus qu'eux).
-        if (compressedSize >= originalSize && junk === 0) {
+        // Pas plus petit (ou pas assez) : gardé, sauf pour en retirer les
+        // fichiers parasites (la marque de compression peut peser plus
+        // qu'eux).
+        const kept =
+            compressedSize >= originalSize ||
+            compressedSize > originalSize * (1 - minGain);
+        if (kept && junk === 0) {
             return { originalSize, compressedSize: originalSize };
         }
         await replaceWith(fullPath, tempPath, original);

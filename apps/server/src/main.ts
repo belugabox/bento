@@ -11,8 +11,10 @@ import { recoveryLink } from './auth/links';
 import { loadConfig } from './config';
 import { openDatabase } from './db';
 import { syncLibraries } from './library/catalog';
+import { CompressionQueue } from './library/compression';
 import { SeriesCovers } from './library/covers';
 import { LibraryFiles } from './library/files';
+import { NightMaintenance } from './library/maintenance';
 import { LibraryScanner } from './library/scanner';
 import { SheetRefresher } from './library/sheetRefresh';
 import { Bedetheque } from './metadata/bedetheque';
@@ -20,6 +22,7 @@ import { MangaNews } from './metadata/mangaNews';
 import { Wikipedia } from './metadata/wikipedia';
 import { SettingsStore, defaultSettings } from './settings';
 import { createLogger } from './tools/logger';
+import { NIGHTLY_LABEL, backupDatabase } from './update/backup';
 import { ReleaseChecker } from './update/releases';
 import { ContainerUpdater } from './update/updater';
 
@@ -83,6 +86,38 @@ const sheetRefresher = new SheetRefresher(
 // Pas de requêtes vers les sites depuis une copie de la prod.
 if (!offline) sheetRefresher.start();
 
+const files = new LibraryFiles(
+    database.db,
+    scanner,
+    pages,
+    config.COVERS_PATH,
+    logger,
+);
+const compression = new CompressionQueue(
+    files,
+    logger,
+    () => settings.get().compression,
+    scanner.tasks,
+);
+// Maintenance de nuit : compression, sauvegarde, vérifications (rien sans
+// les fichiers des bibliothèques).
+const maintenance = new NightMaintenance({
+    db: database.db,
+    files,
+    settings,
+    tasks: scanner.tasks,
+    compression,
+    backup: () =>
+        backupDatabase(
+            database.db,
+            path.join(path.dirname(config.COVERS_PATH), 'backups'),
+            NIGHTLY_LABEL,
+        ),
+    logger,
+    offline,
+});
+if (!offline) maintenance.start();
+
 /** Scanne les bibliothèques l'une après l'autre. */
 const scanAll = async (libraryIds: number[]) => {
     // Mise à jour en cours : Bento va s'arrêter.
@@ -104,13 +139,9 @@ const app = new Hono()
             scanner,
             pages,
             coversPath: config.COVERS_PATH,
-            files: new LibraryFiles(
-                database.db,
-                scanner,
-                pages,
-                config.COVERS_PATH,
-                logger,
-            ),
+            files,
+            compression,
+            maintenance,
             covers: new SeriesCovers(database.db, pages, config.COVERS_PATH),
             settings,
             wikipedia: new Wikipedia(),

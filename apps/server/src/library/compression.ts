@@ -59,6 +59,13 @@ export class CompressionQueue {
 
     status = () => ({ jobs: this.jobs });
 
+    /** Des compressions demandées par l'admin attendent ou tournent. */
+    get busy() {
+        return this.jobs.some(
+            (job) => job.state === 'pending' || job.state === 'running',
+        );
+    }
+
     /** Oublie les tâches terminées. */
     clear = () => {
         this.jobs = this.jobs.filter(

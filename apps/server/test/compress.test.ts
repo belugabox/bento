@@ -399,6 +399,7 @@ describe('settings', () => {
                 appearance: { colorScheme: 'auto', accent: 'violet' },
                 ages: [0, 8, 10, 12, 14, 16, 18],
                 sourcePriority: DEFAULT_SOURCE_PRIORITY,
+                maintenance: { enabled: false, startHour: 2, endHour: 6 },
             },
             defaults: {
                 compression: { quality: 90, maxHeight: 2400 },
@@ -411,6 +412,7 @@ describe('settings', () => {
                 appearance: { colorScheme: 'auto', accent: 'violet' },
                 ages: [0, 8, 10, 12, 14, 16, 18],
                 sourcePriority: DEFAULT_SOURCE_PRIORITY,
+                maintenance: { enabled: false, startHour: 2, endHour: 6 },
             },
         });
 
@@ -430,6 +432,8 @@ describe('settings', () => {
             sourcePriority: { Writer: 'wikipedia' },
             // Un site désactivé (en double : gardé une fois).
             disabledSources: ['manga-news', 'manga-news'],
+            // Une partie de la maintenance : le reste est gardé.
+            maintenance: { startHour: 23, endHour: 5 },
         });
         expect((await changed.json()).settings).toEqual({
             compression: { quality: 70, maxHeight: 2400 },
@@ -442,11 +446,14 @@ describe('settings', () => {
             disabledSources: ['manga-news'],
             sheetRefresh: false,
             sheetRefreshMinutes: 10,
+            maintenance: { enabled: false, startHour: 23, endHour: 5 },
         });
         expect((await put({ disabledSources: ['nautiljon'] })).status).toBe(
             400,
         );
         expect((await put({ readByPercent: 0 })).status).toBe(400);
+        // Plage vide (début à l'heure de fin, 5 h).
+        expect((await put({ maintenance: { startHour: 5 } })).status).toBe(400);
         expect((await put({ sourcePriority: { Writer: 'imdb' } })).status).toBe(
             400,
         );

@@ -15,6 +15,7 @@ import {
     IconAdjustments,
     IconDatabaseImport,
     IconTags,
+    IconTool,
     IconVersions,
     IconWorldSearch,
 } from '@tabler/icons-react';
@@ -30,6 +31,7 @@ import { PageLoader } from '@/components/PageLoader';
 import { SheetRefreshSettings } from '@/components/SheetRefreshSettings';
 import { SourcePrioritySettings } from '@/components/SourcePrioritySettings';
 import { AccentPicker, ColorSchemeControl } from '@/components/ThemePickers';
+import { MaintenanceSettings } from '@/components/settings/MaintenanceSettings';
 import { VersionSettings } from '@/components/settings/VersionSettings';
 import { useDefaultAppearance } from '@/components/theme';
 import {
@@ -164,7 +166,7 @@ const SettingsForm = ({
         <Stack>
             <Section
                 title="Compression des images"
-                description="Utilisée par « Compresser… » dans l’éditeur. Les tomes déjà compressés ne changent pas."
+                description="Utilisée par « Compresser… » dans l’éditeur et par la maintenance de nuit. Les tomes déjà compressés ne changent pas."
             >
                 <Stack gap={4}>
                     <Text size="sm" fw={500}>
@@ -305,13 +307,21 @@ const SettingsForm = ({
 };
 
 // Onglets ; un onglet absent d'ici n'apparaîtrait jamais (« Général »).
-const TABS = ['general', 'classement', 'fiches', 'kavita', 'version'] as const;
+const TABS = [
+    'general',
+    'classement',
+    'fiches',
+    'maintenance',
+    'kavita',
+    'version',
+] as const;
 type Tab = (typeof TABS)[number];
 
 /**
  * Réglages de Bento (admin) : « Général » (compression, scan, apparence ;
  * enregistrés ensemble), « Classement » (formats, âges, genres), « Fiches
- * en ligne » (mise à jour automatique, sites), « Kavita » et « Version »
+ * en ligne » (mise à jour automatique, sites), « Maintenance » (la nuit),
+ * « Kavita » et « Version »
  * (mise à jour de Bento) ; les autres
  * réglages sont enregistrés à chaque changement. L'onglet reste dans
  * l'adresse.
@@ -360,6 +370,12 @@ export const SettingsPage = () => {
                         Fiches en ligne
                     </Tabs.Tab>
                     <Tabs.Tab
+                        value="maintenance"
+                        leftSection={<IconTool size={16} />}
+                    >
+                        Maintenance
+                    </Tabs.Tab>
+                    <Tabs.Tab
                         value="kavita"
                         leftSection={<IconDatabaseImport size={16} />}
                     >
@@ -399,6 +415,9 @@ export const SettingsPage = () => {
                             onSaved={setSaved}
                         />
                     </Stack>
+                </Tabs.Panel>
+                <Tabs.Panel value="maintenance">
+                    <MaintenanceSettings onSaved={setSaved} />
                 </Tabs.Panel>
                 <Tabs.Panel value="kavita">
                     <KavitaMigration />
