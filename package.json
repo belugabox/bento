@@ -1,6 +1,6 @@
 {
     "name": "bento",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "private": true,
     "description": "Serveur de lecture et de gestion de mangas et BD",
     "packageManager": "pnpm@10.6.5",
