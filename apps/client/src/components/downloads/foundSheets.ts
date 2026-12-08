@@ -5,12 +5,13 @@ import { sameSeriesName } from '@server/types';
 import { searchMangaNews } from '@/services/api';
 
 import type { ChosenSheet } from './SheetPicker';
+import { readSheet } from './sheetDetails';
 
 /**
- * Séries hors de Bento dont la fiche est cherchée sur Manga-news : peu de
- * requêtes vers le site (une recherche à la fois, aucune lecture de fiche).
+ * Séries hors de Bento dont la fiche est cherchée sur Manga-news, puis lue :
+ * deux requêtes par série, une à la fois.
  */
-export const MAX_SHEET_SEARCHES = 8;
+export const MAX_SHEET_SEARCHES = 12;
 
 const words = (text: string) =>
     text
@@ -60,8 +61,8 @@ export const foundSheetOf = (key: string) => found.get(key) ?? undefined;
 
 /**
  * Cherche sur Manga-news la fiche des premières séries hors de Bento : celle
- * de même nom, sinon aucune (une autre série tromperait). Rend la fonction
- * qui la donne, relue à chaque réponse.
+ * de même nom, sinon aucune (une autre série tromperait), et la lit. Rend la
+ * fonction qui la donne, relue à chaque réponse.
  */
 export const useFoundSheets = (
     groups: { key: string; series: string; inBento: unknown }[],
@@ -89,6 +90,15 @@ export const useFoundSheets = (
                               withAuthors(series, r.title, r.authors),
                           ))
                         : undefined;
+                    // Fiche lue avec sa recherche (couverture et détails
+                    // ensemble) ; en cas d'échec, relue à l'ouverture.
+                    const reading = match
+                        ? readSheet({
+                              site: 'manga-news',
+                              id: match.id,
+                              title: match.title,
+                          })
+                        : null;
                     found.set(
                         key,
                         match
@@ -106,6 +116,8 @@ export const useFoundSheets = (
                               }
                             : null,
                     );
+                    if (current) setVersion((v) => v + 1);
+                    await reading;
                 } catch {
                     found.set(key, null);
                 }

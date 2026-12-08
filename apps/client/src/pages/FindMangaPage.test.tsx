@@ -252,21 +252,112 @@ describe('FindMangaPage', () => {
         expect(
             requests.filter(([, url]) => url.includes('manga-news/search')),
         ).toHaveLength(1);
-        // Fiche trouvée : pré-choisie, lue seulement à l'ouverture.
-        expect(await screen.findByText('1997 · Eiichiro Oda')).toBeTruthy();
-        expect(
-            requests.some(([, url]) => url.includes('manga-news/series')),
-        ).toBe(false);
-        fireEvent.click(screen.getByRole('button', { name: 'One Piece' }));
+        // Fiche trouvée : pré-choisie, lue avec sa recherche.
         expect(await screen.findByText('★ 4,6')).toBeTruthy();
         expect(
             screen.getByText('Luffy veut devenir le roi des pirates.'),
         ).toBeTruthy();
         expect(
-            screen
-                .getByRole('link', { name: 'Manga-news : One Piece' })
-                .getAttribute('href'),
+            requests.filter(([, url]) => url.includes('manga-news/series')),
+        ).toHaveLength(1);
+        fireEvent.click(screen.getByRole('button', { name: 'One Piece' }));
+        expect(
+            (
+                await screen.findByRole('link', {
+                    name: 'Manga-news : One Piece',
+                })
+            ).getAttribute('href'),
         ).toBe('https://www.manga-news.com/index.php/serie/One-Piece');
+    });
+
+    it('searches a series by its cleaned name from its group', async () => {
+        mockServer({
+            'GET /downloads/search': [
+                release('A', {
+                    title: 'Dr.Stone.T01.FRENCH.CBZ',
+                    series: 'Dr. Stone',
+                    seriesKey: 'dr stone',
+                }),
+                release('B', {
+                    title: 'Akira T01',
+                    series: 'Akira',
+                    seriesKey: 'akira',
+                }),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'GET /metadata/manga-news/search': [],
+        });
+        vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+        show('/find?q=');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Chercher Dr. Stone' }),
+        );
+        await vi.waitFor(() =>
+            expect(
+                requests.some(([, url]) =>
+                    url.includes('/downloads/search?q=Dr+Stone'),
+                ),
+            ).toBe(true),
+        );
+        // Déjà la recherche en cours : pas de bouton.
+        expect(await screen.findByText('2 résultats · 2 séries')).toBeTruthy();
+        expect(
+            screen.queryByRole('button', { name: 'Chercher Dr. Stone' }),
+        ).toBeNull();
+        expect(
+            screen.getByRole('button', { name: 'Chercher Akira' }),
+        ).toBeTruthy();
+    });
+
+    it('reads a found sheet again on opening when the first read failed', async () => {
+        mockServer({
+            'GET /downloads/search': [
+                release('OP', {
+                    title: 'One Piece T01',
+                    series: 'One Piece',
+                    seriesKey: 'one piece',
+                }),
+                release('NA', {
+                    title: 'Naruto T01',
+                    series: 'Naruto',
+                    seriesKey: 'naruto',
+                }),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'GET /metadata/manga-news/search': [
+                { id: 'One-Piece', title: 'One Piece', year: 1997 },
+            ],
+            'GET /metadata/manga-news/series': {
+                id: 'One-Piece',
+                title: 'One Piece',
+                rating: { value: 4.6, count: 300 },
+                genres: [],
+                themes: [],
+            },
+        });
+        // Première lecture de la fiche refusée par le site.
+        const answer = vi.mocked(fetch).getMockImplementation()!;
+        let refused = false;
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+            if (!refused && String(input).includes('manga-news/series')) {
+                refused = true;
+                requests.push(['GET', String(input), undefined]);
+                return new Response(JSON.stringify({ error: 'Refusé' }), {
+                    status: 502,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+            return answer(input, init);
+        });
+        show('/find?q=one');
+        expect(await screen.findByText('1997')).toBeTruthy();
+        await vi.waitFor(() => expect(refused).toBe(true));
+        expect(screen.queryByText('★ 4,6')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'One Piece' }));
+        expect(await screen.findByText('★ 4,6')).toBeTruthy();
+        expect(
+            requests.filter(([, url]) => url.includes('manga-news/series')),
+        ).toHaveLength(2);
     });
 
     it('searches with an empty field: the latest releases', async () => {

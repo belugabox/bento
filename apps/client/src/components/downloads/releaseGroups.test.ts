@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ReleaseResult } from '@/services/api';
 
 import { withAuthors } from './foundSheets';
-import { groupReleases, mergeBySheet } from './releaseGroups';
+import { groupReleases, mergeBySheet, searchText } from './releaseGroups';
 
 const release = (
     guid: string,
@@ -133,6 +133,15 @@ describe('groupReleases', () => {
             ['Mémoire filante', ['a1', 'a2']],
             ['Akira', ['b']],
         ]);
+    });
+});
+
+describe('searchText', () => {
+    it('drops accents and punctuation', () => {
+        expect(searchText('Dr. Stone')).toBe('Dr Stone');
+        expect(searchText('Mémoire filante')).toBe('Memoire filante');
+        expect(searchText('Gantz:G')).toBe('Gantz G');
+        expect(searchText(' Spy×Family ')).toBe('Spy Family');
     });
 });
 

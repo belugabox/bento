@@ -35,7 +35,11 @@ const read = new Map<string, Promise<Details | null>>();
 /** Vide les fiches lues (tests). */
 export const clearSheetDetails = () => read.clear();
 
-const readSheet = (sheet: ChosenSheet) => {
+/**
+ * Lit une fiche (une requête, puis gardée) ; null si la lecture échoue,
+ * qui sera retentée au prochain appel.
+ */
+export const readSheet = (sheet: ChosenSheet) => {
     const key = `${sheet.site}:${sheet.id}`;
     let details = read.get(key);
     if (!details) {
@@ -50,7 +54,7 @@ const readSheet = (sheet: ChosenSheet) => {
                       sheet: s,
                   }))
         ).catch(() => {
-            // Un autre essai à la prochaine ouverture.
+            // Un autre essai au prochain appel (ouverture du groupe).
             read.delete(key);
             return null;
         });
@@ -112,7 +116,8 @@ export const summarizeSheets = (details: Details[]): SheetSummary => {
 
 /**
  * Résumé des fiches choisies pour une série ; null avant leur lecture.
- * Lues seulement si `load` (une fois lues, le résumé reste).
+ * Lues si `load` ; sinon, seulement celles déjà lues ou en cours de
+ * lecture (fiche trouvée, lue avec sa recherche).
  */
 export const useSheetSummary = (sheets: ChosenSheet[], load = true) => {
     const key = sheets.map((s) => `${s.site}:${s.id}`).join(' ');
@@ -121,10 +126,11 @@ export const useSheetSummary = (sheets: ChosenSheet[], load = true) => {
         value: SheetSummary;
     } | null>(null);
     useEffect(() => {
-        if (!key || !load) return;
+        if (!key) return;
         let current = true;
         void Promise.all(
             key.split(' ').map((k) => {
+                if (!load) return read.get(k) ?? null;
                 const [site, ...id] = k.split(':');
                 return readSheet({
                     site: site as ChosenSheet['site'],

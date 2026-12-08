@@ -12,6 +12,18 @@ export type ReleaseGroup = {
 };
 
 /**
+ * Nom d'une série à chercher dans les indexeurs : sans accents ni
+ * ponctuation, que les noms de torrents n'ont souvent pas (« Dr. Stone »,
+ * « Mémoire filante » : « Dr Stone », « Memoire filante »).
+ */
+export const searchText = (series: string) =>
+    series
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+
+/**
  * Clé de la série d'un résultat : ses fiches et sa couverture valent pour
  * tous ses torrents. Sans série lisible, le résultat est seul.
  */

@@ -57,6 +57,7 @@ import {
     groupKeyOf,
     groupReleases,
     mergeBySheet,
+    searchText,
 } from '@/components/downloads/releaseGroups';
 import {
     RELEASE_SORTS,
@@ -461,6 +462,7 @@ const GroupItem = ({
     onSheets,
     onFiles,
     onHide,
+    onSearch,
     onDownload,
 }: {
     group: ReleaseGroup;
@@ -476,10 +478,12 @@ const GroupItem = ({
     onFiles: (release: ReleaseResult) => void;
     /** Masquer la série dans les dernières sorties. */
     onHide?: () => void;
+    /** Chercher la série seule, par son nom. */
+    onSearch?: () => void;
     onDownload: (release: ReleaseResult) => void;
 }) => {
-    // Fiches choisies : lues tout de suite ; fiche trouvée : à l'ouverture
-    // seulement (une requête vers Manga-news par série regardée).
+    // Fiches choisies : lues tout de suite ; fiche trouvée : lue avec sa
+    // recherche, et de nouveau à l'ouverture si cette lecture a échoué.
     const summary = useSheetSummary(sheets, opened || !found);
     const brief =
         found && !summary
@@ -491,7 +495,7 @@ const GroupItem = ({
         <Accordion.Item value={group.key}>
             <Group gap={0} wrap="nowrap" pr="sm">
                 <Accordion.Control aria-label={group.series}>
-                    <Group gap="sm" wrap="nowrap">
+                    <Group gap="sm" wrap="nowrap" align="flex-start">
                         <Cover
                             src={
                                 cover ??
@@ -558,6 +562,17 @@ const GroupItem = ({
                             <IconEyeOff size={16} />
                         </ActionIcon>
                     )}
+                    {onSearch && (
+                        <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            onClick={onSearch}
+                            aria-label={`Chercher ${group.series}`}
+                            title={`Chercher « ${searchText(group.series)} »`}
+                        >
+                            <IconSearch size={16} />
+                        </ActionIcon>
+                    )}
                     <SheetsButton onClick={onSheets} />
                 </Group>
             </Group>
@@ -597,6 +612,8 @@ const ReleaseList = ({
     onSheets,
     onFiles,
     onHide,
+    query,
+    onSearch,
     onDownload,
 }: {
     releases: ReleaseResult[];
@@ -609,6 +626,9 @@ const ReleaseList = ({
     onFiles: (release: ReleaseResult) => void;
     /** Sans texte (dernières sorties) : masquer une série. */
     onHide?: (series: { key: string; name: string }) => void;
+    /** Recherche en cours, et nouvelle recherche par le nom d'une série. */
+    query: string;
+    onSearch: (text: string) => void;
     onDownload: (release: ReleaseResult) => void;
 }) => {
     const groups = useMemo(
@@ -680,6 +700,13 @@ const ReleaseList = ({
                                               key: group.key,
                                               name: group.series,
                                           })
+                                    : undefined
+                            }
+                            onSearch={
+                                !group.key.startsWith('guid:') &&
+                                searchText(group.series).toLowerCase() !==
+                                    searchText(query).toLowerCase()
+                                    ? () => onSearch(searchText(group.series))
                                     : undefined
                             }
                             onDownload={onDownload}
@@ -1068,6 +1095,11 @@ export const FindMangaPage = () => {
                                                           series,
                                                       ])
                                         }
+                                        query={query ?? ''}
+                                        onSearch={(text) => {
+                                            update({ q: text });
+                                            window.scrollTo({ top: 0 });
+                                        }}
                                         onDownload={setSending}
                                     />
                                 </>
