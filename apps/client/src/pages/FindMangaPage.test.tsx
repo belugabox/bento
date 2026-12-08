@@ -260,7 +260,14 @@ describe('FindMangaPage', () => {
         expect(
             requests.filter(([, url]) => url.includes('manga-news/series')),
         ).toHaveLength(1);
+        // Groupe fermé : début du résumé ; ouvert : en entier.
+        const resume = () =>
+            screen.getByText('Luffy veut devenir le roi des pirates.');
+        expect(resume().hasAttribute('data-line-clamp')).toBe(true);
         fireEvent.click(screen.getByRole('button', { name: 'One Piece' }));
+        await vi.waitFor(() =>
+            expect(resume().hasAttribute('data-line-clamp')).toBe(false),
+        );
         expect(
             (
                 await screen.findByRole('link', {

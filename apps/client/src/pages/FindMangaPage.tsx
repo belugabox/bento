@@ -404,7 +404,14 @@ const Cover = ({ src, alt }: { src?: string; alt: string }) => {
  * et « Fiches » à côté ; ses torrents une fois ouverte.
  */
 /** Note, âge, tomes, genres et résumé, d'après les fiches choisies. */
-const SheetFacts = ({ summary }: { summary: SheetSummary }) => {
+/** Faits des fiches ; résumé entier si `full` (groupe ouvert). */
+const SheetFacts = ({
+    summary,
+    full = false,
+}: {
+    summary: SheetSummary;
+    full?: boolean;
+}) => {
     const facts = [
         summary.volumeCount &&
             `${summary.volumeCount} tome${summary.volumeCount > 1 ? 's' : ''}`,
@@ -444,7 +451,11 @@ const SheetFacts = ({ summary }: { summary: SheetSummary }) => {
                 </Text>
             )}
             {summary.summary && (
-                <Text size="xs" lineClamp={2}>
+                <Text
+                    size="xs"
+                    lineClamp={full ? undefined : 2}
+                    style={full ? { whiteSpace: 'pre-line' } : undefined}
+                >
                     {summary.summary}
                 </Text>
             )}
@@ -541,7 +552,9 @@ const GroupItem = ({
                                         {numbersLabel(group.inBento.missing)}
                                     </Text>
                                 )}
-                            {summary && <SheetFacts summary={summary} />}
+                            {summary && (
+                                <SheetFacts summary={summary} full={opened} />
+                            )}
                             {brief && (
                                 <Text size="xs" c="dimmed">
                                     {brief}
