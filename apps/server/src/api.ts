@@ -26,6 +26,8 @@ import { isAvatarSeed } from './auth/rules';
 import { deleteUser, listUsers, updateAccount, updateUser } from './auth/users';
 import { READING_MODES } from './classification';
 import type { Db } from './db';
+import type { Downloads } from './downloads/downloads';
+import { createDownloadsRoutes } from './downloadsRoutes';
 import { createInvitationRoutes } from './invitationRoutes';
 import {
     getSeries,
@@ -138,6 +140,11 @@ export type ApiDeps = {
     resizedPages?: ResizedPages;
     /** Maintenance de nuit (lancée par `main`). */
     maintenance?: NightMaintenance;
+    /**
+     * « Trouver des mangas » : Prowlarr et Transmission, s'ils sont
+     * configurés (sinon la page n'existe pas).
+     */
+    downloads?: Downloads;
     /**
      * Mise à jour depuis l'interface : versions publiées (GitHub par
      * défaut), service de mise à jour et redémarrage s'ils sont possibles,
@@ -305,6 +312,7 @@ export const createApi = ({
             ),
         logger,
     }),
+    downloads,
     auth,
 }: ApiDeps) =>
     new Hono<AuthEnv>()
@@ -367,6 +375,8 @@ export const createApi = ({
                     c.var.user.role === 'reader' &&
                     !c.var.preview &&
                     settings.get().readersCanInvite,
+                // « Trouver des mangas » dans Moi (admin, si configuré).
+                canDownload: c.var.user.role === 'admin' && !!downloads,
             }),
         )
         // « Mon compte » : identifiant, e-mail, avatar, mot de passe.
@@ -953,6 +963,8 @@ export const createApi = ({
         .route('/suggestions', createSuggestionRoutes(db))
         // Maintenance de nuit (module à part).
         .route('/maintenance', createMaintenanceRoutes(maintenance))
+        // « Trouver des mangas » (module à part).
+        .route('/downloads', createDownloadsRoutes(downloads))
         .route('/', createSeriesFileRoutes(files))
         .route('/', createInvitationRoutes(db, settings))
         // Nombre de séries en attente (pastille de l'en-tête).

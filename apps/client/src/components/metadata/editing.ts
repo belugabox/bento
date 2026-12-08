@@ -643,6 +643,25 @@ export const defaultChoice = (
     return METADATA_SOURCES.find((site) => row.found[site]) ?? 'current';
 };
 
+/**
+ * Remplissage sans fenêtre de comparaison (brouillon téléchargé avec ses
+ * fiches) : les choix par défaut, donc les champs vides seulement, chacun
+ * d'après le site préféré pour lui.
+ */
+export const autoFillValues = (
+    current: SheetValues,
+    sheets: { site: MetadataSource; values: SheetValues }[],
+    priority: SourcePriority,
+): SheetValues => {
+    const rows = comparisonRows(current, sheets);
+    return chosenValues(
+        rows,
+        Object.fromEntries(
+            rows.map((row) => [row.field, defaultChoice(row, priority)]),
+        ),
+    );
+};
+
 /** Nouvelles valeurs : celles des fiches choisies. */
 export const chosenValues = (
     rows: ComparisonRow[],

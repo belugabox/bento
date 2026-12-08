@@ -105,6 +105,7 @@ import {
     type SeriesStatus,
     type SheetValues,
     applySheetValues,
+    autoFillValues,
     changesOf,
     distinctNames,
     editedValues,
@@ -122,6 +123,7 @@ import {
     setVolumeField,
     setVolumeKind,
     sharedTargets,
+    sheetValues,
     targetLabel,
     volumeKindOf,
 } from './editing';
@@ -349,6 +351,7 @@ export const MetadataEditor = ({
     classification,
     cover,
     autoFill = false,
+    fillFromSheets,
     next,
     menu,
     existingSeriesId,
@@ -397,6 +400,13 @@ export const MetadataEditor = ({
      * fiches déjà choisies, elles sont relues et comparées.
      */
     autoFill?: boolean;
+    /**
+     * Brouillon téléchargé avec ses fiches (« Trouver des mangas ») :
+     * rempli dès l'ouverture d'après elles, sans fenêtre de comparaison
+     * (champs vides seulement) ; `done` après l'enregistrement, pour ne le
+     * faire qu'une fois.
+     */
+    fillFromSheets?: { done: () => Promise<unknown> };
     /** Série suivante à traiter (ordre de la page Séries). */
     next?: { name: string; go: () => void };
     /**
@@ -804,6 +814,77 @@ export const MetadataEditor = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // Brouillon téléchargé : rempli d'après ses fiches, une fois les genres,
+    // formats, réglages et noms connus chargés (ils servent au calcul).
+    const sheetsFilled = useRef<'waiting' | 'loading' | 'filled' | 'saved'>(
+        'waiting',
+    );
+    // Valeurs saisies à jour, relues à l'arrivée des fiches : un champ
+    // rempli pendant leur lecture n'est pas écrasé.
+    const latestSheet = useRef(currentSheet);
+    latestSheet.current = currentSheet;
+    const dataLoading =
+        genres.loading ||
+        formats.loading ||
+        settings.loading ||
+        credits.loading;
+    useEffect(() => {
+        if (!fillFromSheets || sheetsFilled.current !== 'waiting') return;
+        if (dataLoading || savedSources.length === 0) return;
+        sheetsFilled.current = 'loading';
+        void (async () => {
+            setRefreshing(true);
+            const results = await Promise.allSettled(
+                savedSources
+                    .filter((link) => !disabledSources.includes(link.site))
+                    .map(loadFound),
+            );
+            setRefreshing(false);
+            const loaded = results.flatMap((r) =>
+                r.status === 'fulfilled' ? [r.value] : [],
+            );
+            const errors = results.flatMap((r) =>
+                r.status === 'rejected' ? [(r.reason as Error).message] : [],
+            );
+            if (errors.length) {
+                setReport({
+                    color: loaded.length ? 'orange' : 'red',
+                    lines: errors,
+                });
+            }
+            // Aucune fiche lue : rien de rempli, nouvel essai à la prochaine
+            // ouverture (l'enregistrement ne le marque pas fait).
+            if (!loaded.length) {
+                sheetsFilled.current = 'waiting';
+                return;
+            }
+            sheetsFilled.current = 'filled';
+            applyComparison(
+                autoFillValues(
+                    latestSheet.current,
+                    loaded.map((f) => ({
+                        site: f.source,
+                        values: sheetValues(
+                            f.sheet,
+                            catalog,
+                            formats.data ?? [],
+                            knownNames,
+                        ),
+                    })),
+                    priority,
+                ),
+                loaded,
+            );
+            notifications.show({
+                message: `Rempli d’après ${loaded
+                    .map((f) => SOURCE_LABELS[f.source])
+                    .join(' et ')} : relis, puis enregistre.`,
+            });
+        })();
+        // `fillFromSheets` et les valeurs lues sont ceux de ce rendu.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dataLoading]);
+
     // Complétude de la fiche, avec ce qui est saisi (pas encore enregistré).
     // Note montrée : celle déjà relevée, chaque site remplacé par la fiche
     // comparée ici s'il y en a une (moyenne pondérée par les avis).
@@ -899,6 +980,16 @@ export const MetadataEditor = ({
                 lines.push('Mode de lecture enregistré.');
             }
             setReport({ color, lines });
+            // Brouillon rempli d'après ses fiches, puis enregistré : plus de
+            // remplissage à la prochaine ouverture.
+            if (
+                fillFromSheets &&
+                sheetsFilled.current === 'filled' &&
+                color === 'green'
+            ) {
+                sheetsFilled.current = 'saved';
+                await fillFromSheets.done().catch(() => undefined);
+            }
             onChanged();
             return color === 'green';
         } catch (e) {

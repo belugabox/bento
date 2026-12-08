@@ -32,6 +32,7 @@ import { updateComicInfo } from '../archive/write';
 import { classify } from '../classification';
 import type { Db } from '../db';
 import { libraries, series, volumes } from '../db/schema';
+import { autoFillFolders } from '../downloads/downloads';
 import { seriesNameKey } from '../metadata/seriesNames';
 import { parseSources, sourcesText } from '../metadata/sourceLink';
 import { badRequest, conflict, notFound } from '../tools/errors';
@@ -513,6 +514,9 @@ export class LibraryFiles {
         const catalog = genreCatalog(this.db);
         const settings = draftSettingsOf(this.db, libraryId);
         const ratings = sourceRatingsMap(this.db);
+        // Venus de « Trouver des mangas » avec leurs fiches : remplis à
+        // l'ouverture dans l'éditeur.
+        const autoFill = autoFillFolders(this.db, libraryId);
         // Séries publiées, par nom (sans casse) : un dossier de ce nom les
         // rejoint (l'éditeur reprend leurs informations).
         const published = new Map(
@@ -557,6 +561,7 @@ export class LibraryFiles {
                 coverUpdatedAt: draft?.coverUpdatedAt ?? null,
                 // Mis de côté : liste repliée, pas compté en attente.
                 archivedAt: draft?.archivedAt ?? null,
+                autoFill: autoFill.has(folder),
                 // Comme l'éditeur l'affiche (« Fiche à 72 % ») ; null sans
                 // tome lisible.
                 completeness: volumeInfos.length

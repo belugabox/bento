@@ -42,6 +42,7 @@ import {
     fetchLibraries,
     fileCoverUrl,
     filePageUrl,
+    markDraftFilled,
     notifyDraftsChanged,
     setDraftArchived,
     setDraftClassification,
@@ -400,6 +401,21 @@ export const DraftsPage = () => {
                                         // informations sont reprises.
                                         existingSeriesId={
                                             draft?.seriesId ?? undefined
+                                        }
+                                        // Téléchargé avec ses fiches : rempli
+                                        // à l'ouverture (pas s'il rejoint une
+                                        // série publiée, qui a déjà les
+                                        // siennes).
+                                        fillFromSheets={
+                                            draft?.autoFill && !draft.seriesId
+                                                ? {
+                                                      done: () =>
+                                                          markDraftFilled(
+                                                              libraryId,
+                                                              selected,
+                                                          ),
+                                                  }
+                                                : undefined
                                         }
                                         status={{
                                             value: draft?.status ?? null,

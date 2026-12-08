@@ -397,6 +397,81 @@ export type MaintenanceStatus = Awaited<ReturnType<typeof fetchMaintenance>>;
 export const runMaintenance = () => json(api.maintenance.run.$post());
 export const stopMaintenance = () => json(api.maintenance.stop.$post());
 
+/**
+ * « Trouver des mangas » : recherche dans Prowlarr, envoi à Transmission,
+ * suivi des torrents envoyés.
+ */
+export const fetchDownloads = () => json(api.downloads.$get());
+export type DownloadsStatus = Awaited<ReturnType<typeof fetchDownloads>>;
+export type Download = DownloadsStatus['downloads'][number];
+/**
+ * Recherche dans Prowlarr : catégories cherchées par indexeur (absent : ses
+ * catégories par défaut ; vide : pas cherché).
+ */
+export const searchReleases = (
+    q: string,
+    categories: Record<string, number[]> = {},
+) => {
+    const param = Object.entries(categories)
+        .map(([indexer, ids]) => `${indexer}:${ids.join(',')}`)
+        .join(';');
+    return json(
+        api.downloads.search.$get({
+            query: { q, ...(param && { categories: param }) },
+        }),
+    );
+};
+/** Indexeurs de Prowlarr et leurs catégories de livres. */
+export const fetchIndexers = () => json(api.downloads.indexers.$get());
+export type ProwlarrIndexer = Awaited<ReturnType<typeof fetchIndexers>>[number];
+/** Fichiers d'un résultat, lus dans son .torrent (null : lien magnet). */
+export const fetchReleaseFiles = (guid: string) =>
+    json(api.downloads.files.$get({ query: { guid } }));
+/** Séries de Bento à qui il manque des tomes (comme la page Séries). */
+export const fetchSeriesToComplete = () => json(api.downloads.missing.$get());
+export type SeriesToComplete = Awaited<
+    ReturnType<typeof fetchSeriesToComplete>
+>[number];
+/** Dernières recherches avec du texte, la plus récente d'abord. */
+export const fetchRecentSearches = () => json(api.downloads.recent.$get());
+/** Séries masquées dans les dernières sorties. */
+export const fetchHiddenSeries = () => json(api.downloads.hidden.$get());
+export type HiddenSeries = Awaited<
+    ReturnType<typeof fetchHiddenSeries>
+>[number];
+export const saveHiddenSeries = (series: HiddenSeries[]) =>
+    json(api.downloads.hidden.$put({ json: { series } }));
+/** Place libre et torrents rapatriés de la seedbox (ménage). */
+export const fetchSeedbox = () => json(api.downloads.seedbox.$get());
+export type SeedboxTorrent = Awaited<
+    ReturnType<typeof fetchSeedbox>
+>['torrents'][number];
+export const cleanSeedbox = (hashes: string[]) =>
+    json(api.downloads.seedbox.clean.$post({ json: { hashes } }));
+/** Options de recherche par défaut (catégories par indexeur, VF seule). */
+export const fetchFindOptions = () => json(api.downloads.options.$get());
+export type FindOptions = Awaited<ReturnType<typeof fetchFindOptions>>;
+export const saveFindOptions = (options: FindOptions) =>
+    json(api.downloads.options.$put({ json: options }));
+export type ReleaseResult = Awaited<ReturnType<typeof searchReleases>>[number];
+export const sendRelease = (guid: string, sources: SourceLink[]) =>
+    json(api.downloads.$post({ json: { guid, sources } }));
+export const pauseDownload = (downloadId: number) =>
+    json(api.downloads[':id'].pause.$post(id(downloadId)));
+export const resumeDownload = (downloadId: number) =>
+    json(api.downloads[':id'].resume.$post(id(downloadId)));
+/** Retire de la liste ; avec `torrent`, le supprime aussi de la seedbox. */
+export const deleteDownload = (downloadId: number, torrent: boolean) =>
+    json(
+        api.downloads[':id'].$delete({
+            ...id(downloadId),
+            query: { torrent: torrent ? '1' : '0' },
+        }),
+    );
+/** Brouillon téléchargé rempli dans l'éditeur : il ne l'est plus ensuite. */
+export const markDraftFilled = (libraryId: number, folder: string) =>
+    json(api.downloads.filled.$post({ json: { libraryId, folder } }));
+
 /** Mise à jour des fiches liées, la nuit : état, et « Lancer maintenant ». */
 export const fetchSheetRefresh = () => json(api.metadata.refresh.$get());
 export const runSheetRefresh = () => json(api.metadata.refresh.$post());

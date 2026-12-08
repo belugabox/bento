@@ -16,6 +16,7 @@ const ME_PAGES = [
     '/me',
     '/account',
     '/downloads',
+    '/find',
     '/manage',
     '/drafts',
     '/stats',

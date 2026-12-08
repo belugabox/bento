@@ -497,3 +497,39 @@ export const maintenanceFiles = sqliteTable(
     },
     (t) => [primaryKey({ columns: [t.libraryId, t.path] })],
 );
+
+/**
+ * Torrents envoyés à Transmission depuis « Trouver des mangas », suivis
+ * jusqu'à leur brouillon (rapatrié dans `_draft` par beluga-box), puis
+ * oubliés quand ce brouillon est publié ou supprimé.
+ */
+export const downloads = sqliteTable('downloads', {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    // Empreinte du torrent dans Transmission (hashString).
+    hash: text('hash').notNull().unique(),
+    // Identifiant du résultat dans Prowlarr (étiquette `tracker:` de
+    // beluga-box).
+    guid: text('guid').notNull(),
+    name: text('name').notNull(),
+    indexer: text('indexer'),
+    size: integer('size').notNull(),
+    libraryId: integer('library_id')
+        .notNull()
+        .references(() => libraries.id, { onDelete: 'cascade' }),
+    // Fiches choisies (« manga-news:Id bedetheque:123 »), données au
+    // brouillon à son arrivée.
+    sources: text('sources'),
+    // Fichiers du torrent (chemin dans le torrent, taille), lus dans
+    // Transmission quand il les connaît.
+    files: text('files', { mode: 'json' }).$type<
+        { name: string; size: number }[]
+    >(),
+    addedBy: integer('added_by'),
+    addedAt: integer('added_at', { mode: 'timestamp_ms' }).notNull(),
+    // Tous les fichiers arrivés complets dans `_draft`.
+    arrivedAt: integer('arrived_at', { mode: 'timestamp_ms' }),
+    // Brouillon reçu (dossier, ou fichier à la racine de `_draft`).
+    draftFolder: text('draft_folder'),
+    // Remplissage automatique fait dans l'éditeur (une seule fois).
+    filledAt: integer('filled_at', { mode: 'timestamp_ms' }),
+});

@@ -18,6 +18,7 @@ const user = (overrides: Partial<CurrentUser> = {}): CurrentUser => ({
     maxAge: null,
     preview: null,
     canInvite: false,
+    canDownload: false,
     ...overrides,
 });
 
