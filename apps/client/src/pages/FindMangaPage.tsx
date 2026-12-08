@@ -27,10 +27,11 @@ import {
     IconEyeOff,
     IconFileSearch,
     IconListDetails,
+    IconListSearch,
     IconSearch,
     IconSend,
 } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { SOURCE_LABELS, sourceUrl } from '@server/types';
@@ -49,7 +50,9 @@ import {
 import { isActive } from '@/components/downloads/downloadState';
 import {
     type FoundSheet,
+    MAX_SHEET_SEARCHES,
     foundSheetOf,
+    searchable,
     useFoundSheets,
 } from '@/components/downloads/foundSheets';
 import {
@@ -655,10 +658,22 @@ const ReleaseList = ({
     const [opened, setOpened] = useState<string[]>(() =>
         groups.length === 1 ? [groups[0]!.key] : [],
     );
-    const foundSheet = useFoundSheets(groups);
+    // Séries complétées par leur fiche : par lots, et celles qu'on ouvre.
+    const [count, setCount] = useState(MAX_SHEET_SEARCHES);
+    const {
+        sheetOf: foundSheet,
+        chosen,
+        pending,
+        remaining,
+    } = useFoundSheets(groups, count, opened);
     // Noms avec l'auteur (« Memoire Filante Sai Asai ») : réunis à la
     // série de leur fiche.
     const shownGroups = mergeBySheet(groups, foundSheet);
+    // « Compléter » entre la dernière série complétée et la première qui ne
+    // l'est pas.
+    const moreAt = shownGroups.findIndex(
+        (group) => searchable(group) && !chosen.has(group.key),
+    );
 
     const coverOf = (group: ReleaseGroup) =>
         group.inBento &&
@@ -686,44 +701,68 @@ const ReleaseList = ({
                     value={opened}
                     onChange={setOpened}
                 >
-                    {shownGroups.map((group) => (
-                        <GroupItem
-                            key={group.key}
-                            group={group}
-                            cover={coverOf(group) || undefined}
-                            sheets={sheets(group.key)}
-                            found={
-                                sheets(group.key)[0] === foundSheet(group.key)
-                                    ? foundSheet(group.key)
-                                    : undefined
-                            }
-                            opened={opened.includes(group.key)}
-                            isSent={isSent}
-                            onSheets={() =>
-                                onSheets({
-                                    key: group.key,
-                                    series: group.series,
-                                })
-                            }
-                            onFiles={onFiles}
-                            onHide={
-                                onHide && !group.key.startsWith('guid:')
-                                    ? () =>
-                                          onHide({
-                                              key: group.key,
-                                              name: group.series,
-                                          })
-                                    : undefined
-                            }
-                            onSearch={
-                                !group.key.startsWith('guid:') &&
-                                searchText(group.series).toLowerCase() !==
-                                    searchText(query).toLowerCase()
-                                    ? () => onSearch(searchText(group.series))
-                                    : undefined
-                            }
-                            onDownload={onDownload}
-                        />
+                    {shownGroups.map((group, index) => (
+                        <Fragment key={group.key}>
+                            {index === moreAt && (
+                                <Button
+                                    variant="light"
+                                    fullWidth
+                                    my="xs"
+                                    leftSection={<IconListSearch size={16} />}
+                                    loading={pending > 0}
+                                    onClick={() =>
+                                        setCount((n) => n + MAX_SHEET_SEARCHES)
+                                    }
+                                >
+                                    Compléter{' '}
+                                    {Math.min(remaining, MAX_SHEET_SEARCHES)}{' '}
+                                    série
+                                    {Math.min(remaining, MAX_SHEET_SEARCHES) > 1
+                                        ? 's'
+                                        : ''}{' '}
+                                    de plus
+                                </Button>
+                            )}
+                            <GroupItem
+                                key={group.key}
+                                group={group}
+                                cover={coverOf(group) || undefined}
+                                sheets={sheets(group.key)}
+                                found={
+                                    sheets(group.key)[0] ===
+                                    foundSheet(group.key)
+                                        ? foundSheet(group.key)
+                                        : undefined
+                                }
+                                opened={opened.includes(group.key)}
+                                isSent={isSent}
+                                onSheets={() =>
+                                    onSheets({
+                                        key: group.key,
+                                        series: group.series,
+                                    })
+                                }
+                                onFiles={onFiles}
+                                onHide={
+                                    onHide && !group.key.startsWith('guid:')
+                                        ? () =>
+                                              onHide({
+                                                  key: group.key,
+                                                  name: group.series,
+                                              })
+                                        : undefined
+                                }
+                                onSearch={
+                                    !group.key.startsWith('guid:') &&
+                                    searchText(group.series).toLowerCase() !==
+                                        searchText(query).toLowerCase()
+                                        ? () =>
+                                              onSearch(searchText(group.series))
+                                        : undefined
+                                }
+                                onDownload={onDownload}
+                            />
+                        </Fragment>
                     ))}
                 </Accordion>
             ) : (

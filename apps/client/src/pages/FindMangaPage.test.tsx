@@ -316,6 +316,57 @@ describe('FindMangaPage', () => {
         ).toBeTruthy();
     });
 
+    it('completes the next series on demand, and any series opened', async () => {
+        mockServer({
+            'GET /downloads/search': Array.from({ length: 14 }, (_, i) =>
+                release(`S${i + 1}`, {
+                    title: `Serie ${i + 1} T01`,
+                    series: `Serie ${i + 1}`,
+                    seriesKey: `serie ${i + 1}`,
+                    seeders: 100 - i,
+                }),
+            ),
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'GET /metadata/manga-news/search': [],
+        });
+        const searched = () =>
+            requests
+                .filter(([, url]) => url.includes('manga-news/search'))
+                .map(([, url]) =>
+                    new URL(url, 'http://x').searchParams.get('q'),
+                );
+        show('/find?q=serie');
+        const more = await screen.findByRole('button', {
+            name: 'Compléter 2 séries de plus',
+        });
+        await vi.waitFor(() => expect(searched()).toHaveLength(12));
+        // Entre la dernière série complétée et la première qui ne l'est pas.
+        const before = screen.getByRole('button', { name: 'Serie 12' });
+        const after = screen.getByRole('button', { name: 'Serie 13' });
+        expect(
+            before.compareDocumentPosition(more) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+            more.compareDocumentPosition(after) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        // Une série ouverte est complétée tout de suite.
+        fireEvent.click(screen.getByRole('button', { name: 'Serie 14' }));
+        await vi.waitFor(() => expect(searched()).toContain('Serie 14'));
+        expect(searched()).not.toContain('Serie 13');
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Compléter 1 série de plus' }),
+        );
+        await vi.waitFor(() => expect(searched()).toContain('Serie 13'));
+        expect(searched()).toHaveLength(14);
+        await vi.waitFor(() =>
+            expect(
+                screen.queryByRole('button', { name: /^Compléter/ }),
+            ).toBeNull(),
+        );
+    });
+
     it('reads a found sheet again on opening when the first read failed', async () => {
         mockServer({
             'GET /downloads/search': [
