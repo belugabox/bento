@@ -91,6 +91,7 @@ afterEach(() => {
     vi.restoreAllMocks();
     clearFoundSheets();
     clearSheetDetails();
+    localStorage.clear();
 });
 
 describe('FindMangaPage', () => {
@@ -263,6 +264,73 @@ describe('FindMangaPage', () => {
         expect(
             requests.find(([, url]) => url.includes('/downloads/search'))?.[1],
         ).toMatch(/\/downloads\/search\?q=$/);
+    });
+
+    it('changes the search options: indexers, categories, French only', async () => {
+        mockServer({
+            'GET /downloads/indexers': [
+                {
+                    id: 3,
+                    name: 'C411',
+                    categories: [
+                        { id: 7000, name: 'Books' },
+                        { id: 7030, name: 'Books/Comics' },
+                    ],
+                },
+                {
+                    id: 5,
+                    name: 'YggReborn',
+                    categories: [
+                        { id: 7000, name: 'Books' },
+                        { id: 107103, name: 'Books/Mangas' },
+                    ],
+                },
+            ],
+            'GET /downloads/search': [
+                release('A', { french: true }),
+                release('B'),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?q=Gantz&group=0');
+        expect(await screen.findByText('2 résultats')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Options' }));
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Options de recherche',
+        });
+        fireEvent.click(
+            await within(dialog).findByRole('checkbox', { name: 'C411' }),
+        );
+        fireEvent.click(
+            within(dialog).getByRole('radio', { name: 'Choisies' }),
+        );
+        fireEvent.click(
+            within(dialog).getByRole('checkbox', { name: 'Books/Mangas' }),
+        );
+        expect(within(dialog).getByText('BD et comics')).toBeTruthy();
+        fireEvent.click(
+            within(dialog).getByRole('switch', {
+                name: 'Sorties en français seulement',
+            }),
+        );
+        fireEvent.click(
+            within(dialog).getByRole('button', { name: 'Appliquer' }),
+        );
+
+        await vi.waitFor(() =>
+            expect(
+                requests
+                    .filter(([, url]) => url.includes('/downloads/search'))
+                    .at(-1)?.[1],
+            ).toContain('indexers=5&categories=107103'),
+        );
+        expect(await screen.findByText('1 résultat')).toBeTruthy();
+        expect(JSON.parse(localStorage.getItem('bento:find-options')!)).toEqual(
+            { indexers: [5], categories: [107103], frenchOnly: true },
+        );
+        expect(
+            screen.getByRole('button', { name: /Options/ }).textContent,
+        ).toBe('Options3');
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {

@@ -20,6 +20,13 @@ const NOT_CONFIGURED =
  * Transmission et suivi. Sans les deux services, seul `GET /` répond
  * (`enabled: false`).
  */
+// « 3,5 » → [3, 5].
+const idList = z
+    .string()
+    .regex(/^\d{1,9}(,\d{1,9}){0,99}$/)
+    .transform((text) => text.split(',').map(Number))
+    .optional();
+
 export const createDownloadsRoutes = (downloads?: Downloads) => {
     const service = () => {
         if (!downloads) throw badRequest(NOT_CONFIGURED);
@@ -42,8 +49,27 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
         .get(
             '/search',
             requireAdmin,
-            zValidator('query', z.object({ q: z.string().max(200) })),
-            async (c) => c.json(await service().search(c.req.valid('query').q)),
+            zValidator(
+                'query',
+                z.object({
+                    q: z.string().max(200),
+                    // Identifiants séparés par des virgules ; absents : tous.
+                    indexers: idList,
+                    categories: idList,
+                }),
+            ),
+            async (c) => {
+                const { q, indexers, categories } = c.req.valid('query');
+                return c.json(
+                    await service().search(q, {
+                        indexerIds: indexers,
+                        categories,
+                    }),
+                );
+            },
+        )
+        .get('/indexers', requireAdmin, async (c) =>
+            c.json(await service().indexers()),
         )
         .get('/space', requireAdmin, async (c) =>
             c.json(await service().space()),

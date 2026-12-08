@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApi } from '../src/api';
 import { Downloads } from '../src/downloads/downloads';
-import type { Prowlarr, Release } from '../src/downloads/prowlarr';
+import type {
+    Prowlarr,
+    Release,
+    SearchOptions,
+} from '../src/downloads/prowlarr';
 import type {
     Transmission,
     TransmissionTorrent,
@@ -31,11 +35,13 @@ const release = (guid: string, title: string, more: Partial<Release> = {}) =>
 /** Faux Prowlarr : résultats donnés, .torrent factice. */
 // Recherches reçues par le faux Prowlarr.
 let prowlarrQueries: string[] = [];
+let prowlarrOptions: SearchOptions[] = [];
 
 const fakeProwlarr = (results: Release[]) =>
     ({
-        search: async (query: string) => {
+        search: async (query: string, options?: SearchOptions) => {
             prowlarrQueries.push(query);
+            prowlarrOptions.push(options ?? {});
             return results;
         },
         torrent: async () => ({ metainfo: 'ZA==' }),
@@ -315,6 +321,26 @@ describe('routes', () => {
         expect(await search.json()).toEqual([
             expect.objectContaining({ guid: 'g1', french: true }),
         ]);
+        // Options : indexeurs et catégories, séparés par des virgules.
+        prowlarrOptions = [];
+        expect(
+            (
+                await configured.request(
+                    '/downloads/search?q=&indexers=3,5&categories=107103',
+                    { headers: { Cookie: admin } },
+                )
+            ).status,
+        ).toBe(200);
+        expect(prowlarrOptions).toEqual([
+            { indexerIds: [3, 5], categories: [107103] },
+        ]);
+        expect(
+            (
+                await configured.request('/downloads/search?q=&indexers=x', {
+                    headers: { Cookie: admin },
+                })
+            ).status,
+        ).toBe(400);
         const sent = await configured.request('/downloads', {
             method: 'POST',
             headers: { Cookie: admin, 'Content-Type': 'application/json' },

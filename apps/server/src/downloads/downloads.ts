@@ -14,7 +14,7 @@ import {
 } from '../metadata/sourceLink';
 import { badRequest, notFound } from '../tools/errors';
 import type { Logger } from '../tools/logger';
-import type { Prowlarr, Release } from './prowlarr';
+import type { Prowlarr, Release, SearchOptions } from './prowlarr';
 import { parseRelease, volumesLabel } from './releaseNames';
 import {
     TORRENT_STATUS,
@@ -202,13 +202,16 @@ export class Downloads {
         return byKey;
     };
 
+    /** Indexeurs de Prowlarr et leurs catégories, pour les options. */
+    indexers = () => this.prowlarr.indexers();
+
     /**
      * Résultats de Prowlarr, avec ce que Bento en sait. Sans texte : les
      * dernières sorties de la catégorie.
      */
-    search = async (query: string) => {
+    search = async (query: string, options: SearchOptions = {}) => {
         const text = query.trim();
-        const releases = await this.prowlarr.search(text);
+        const releases = await this.prowlarr.search(text, options);
         this.remember(releases);
         const library = this.library();
         const known = this.librarySeries(library.id);

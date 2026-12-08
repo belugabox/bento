@@ -10,7 +10,11 @@ export const BOOK_CATEGORY = 7000;
 // « Manga » des indexeurs, celles des dernières sorties (sans texte, 7000
 // rendrait surtout des romans).
 export const COMICS_CATEGORY = 7030;
-// Catégories des indexeurs relues au plus toutes les heures.
+// Catégories propres à un indexeur qui sont des livres (« Books/Mangas »,
+// « BDs & Comics & Manga ») ; pas les livres audio ni l'érotisme.
+const BOOK_NAME = /book|livre|manga|bd|bande|comic|presse|mag/i;
+const NOT_BOOK_NAME = /audio|xxx|3x/i;
+// Indexeurs et catégories relus au plus toutes les heures.
 const CATEGORIES_MS = 60 * 60_000;
 const MAX_RESULTS = 100;
 // Un .torrent fait quelques centaines de Ko ; au-delà, ce n'en est pas un.
@@ -37,6 +41,19 @@ export type Release = {
     magnetUrl: string | null;
 };
 
+/** Indexeur de Prowlarr et ses catégories de livres. */
+export type ProwlarrIndexerInfo = {
+    id: number;
+    name: string;
+    categories: { id: number; name: string }[];
+};
+
+/** Indexeurs et catégories d'une recherche ; vides : le choix par défaut. */
+export type SearchOptions = {
+    indexerIds?: number[];
+    categories?: number[];
+};
+
 /** Ce que Transmission reçoit : le .torrent, ou un lien magnet. */
 export type TorrentSource = { metainfo: string } | { magnet: string };
 
@@ -47,6 +64,9 @@ type ProwlarrCategory = {
 };
 
 type ProwlarrIndexer = {
+    id?: number | null;
+    name?: string | null;
+    protocol?: string | null;
     enable?: boolean | null;
     capabilities?: { categories?: ProwlarrCategory[] | null } | null;
 };
@@ -70,7 +90,7 @@ type ProwlarrRelease = {
 /** Recherche de torrents dans Prowlarr (API v1, clé dans `X-Api-Key`). */
 export class Prowlarr {
     private readonly url: string;
-    private mangaCategories?: { ids: number[]; at: number };
+    private indexerList?: { list: ProwlarrIndexerInfo[]; at: number };
 
     constructor(
         url: string,
@@ -110,56 +130,97 @@ export class Prowlarr {
     };
 
     /**
-     * Catégories propres aux indexeurs dont le nom dit « Manga » (« Books/
-     * Mangas » de YggReborn) ; aucune si Prowlarr ne les donne pas.
+     * Indexeurs de torrents actifs, avec leurs catégories de livres : les
+     * catégories Newznab 7000 à 7999, et celles propres à l'indexeur
+     * (« Books/Mangas » de YggReborn) qui parlent de livres.
      */
-    private mangaCategoryIds = async () => {
+    indexers = async (): Promise<ProwlarrIndexerInfo[]> => {
         if (
-            this.mangaCategories &&
-            Date.now() - this.mangaCategories.at < CATEGORIES_MS
+            this.indexerList &&
+            Date.now() - this.indexerList.at < CATEGORIES_MS
         ) {
-            return this.mangaCategories.ids;
+            return this.indexerList.list;
         }
         const response = await this.call(
             `${this.url}/api/v1/indexer`,
             TORRENT_TIMEOUT_MS,
         );
-        const indexers = response.ok
-            ? ((await response.json().catch(() => null)) as
-                  ProwlarrIndexer[] | null)
-            : null;
-        const ids = new Set<number>();
-        const visit = (categories: ProwlarrCategory[] | null | undefined) => {
-            for (const category of categories ?? []) {
-                if (category.id && /manga/i.test(category.name ?? '')) {
-                    ids.add(category.id);
-                }
-                visit(category.subCategories);
-            }
-        };
-        if (Array.isArray(indexers)) {
-            for (const indexer of indexers) {
-                if (indexer.enable !== false) {
-                    visit(indexer.capabilities?.categories);
-                }
-            }
+        if (!response.ok) {
+            throw badGateway(`Prowlarr répond HTTP ${response.status}`);
         }
-        this.mangaCategories = { ids: [...ids], at: Date.now() };
-        return this.mangaCategories.ids;
+        const items = (await response.json().catch(() => null)) as
+            ProwlarrIndexer[] | null;
+        if (!Array.isArray(items)) {
+            throw badGateway('Réponse de Prowlarr illisible');
+        }
+        const list = items
+            .filter(
+                (indexer) =>
+                    indexer.enable !== false &&
+                    (indexer.protocol ?? 'torrent') === 'torrent' &&
+                    typeof indexer.id === 'number',
+            )
+            .map((indexer) => {
+                const categories: { id: number; name: string }[] = [];
+                const visit = (
+                    list: ProwlarrCategory[] | null | undefined,
+                    inBooks: boolean,
+                ) => {
+                    for (const category of list ?? []) {
+                        const id = category.id ?? 0;
+                        const name = category.name ?? String(id);
+                        const books =
+                            inBooks ||
+                            (id >= 7000 && id < 8000) ||
+                            (id >= 100000 &&
+                                BOOK_NAME.test(name) &&
+                                !NOT_BOOK_NAME.test(name));
+                        if (books && id) categories.push({ id, name });
+                        visit(category.subCategories, books);
+                    }
+                };
+                visit(indexer.capabilities?.categories, false);
+                return {
+                    id: indexer.id!,
+                    name: indexer.name || `Indexeur ${indexer.id}`,
+                    categories,
+                };
+            });
+        this.indexerList = { list, at: Date.now() };
+        return list;
     };
 
     /**
-     * Torrents de la catégorie Livres pour `query` ; sans texte, les
-     * dernières sorties des catégories BD et Manga.
+     * Catégories propres aux indexeurs dont le nom dit « Manga » ; aucune si
+     * Prowlarr ne les donne pas.
      */
-    search = async (query: string): Promise<Release[]> => {
+    private mangaCategoryIds = async () =>
+        (await this.indexers().catch(() => []))
+            .flatMap((indexer) => indexer.categories)
+            .filter((category) => /manga/i.test(category.name))
+            .map((category) => category.id);
+
+    /**
+     * Torrents pour `query` : par défaut, la catégorie Livres ; sans texte,
+     * les dernières sorties des catégories BD et Manga. `options` choisit
+     * les indexeurs et les catégories.
+     */
+    search = async (
+        query: string,
+        options: SearchOptions = {},
+    ): Promise<Release[]> => {
         const address = new URL(`${this.url}/api/v1/search`);
         address.searchParams.set('query', query);
-        const categories = query
-            ? [BOOK_CATEGORY]
-            : [COMICS_CATEGORY, ...(await this.mangaCategoryIds())];
+        const categories = options.categories?.length
+            ? options.categories
+            : query
+              ? [BOOK_CATEGORY]
+              : [COMICS_CATEGORY, ...(await this.mangaCategoryIds())];
         for (const category of new Set(categories)) {
             address.searchParams.append('categories', String(category));
+        }
+        for (const id of new Set(options.indexerIds ?? [])) {
+            address.searchParams.append('indexerIds', String(id));
         }
         address.searchParams.set('type', 'search');
         address.searchParams.set('limit', String(MAX_RESULTS));

@@ -19,6 +19,7 @@ import {
     TextInput,
 } from '@mantine/core';
 import {
+    IconAdjustments,
     IconArrowDown,
     IconArrowUp,
     IconBook,
@@ -34,6 +35,7 @@ import { SOURCE_LABELS, sourceUrl } from '@server/types';
 
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
+import { SearchOptionsModal } from '@/components/downloads/SearchOptionsModal';
 import { SendModal } from '@/components/downloads/SendModal';
 import { SentList } from '@/components/downloads/SentList';
 import {
@@ -57,6 +59,11 @@ import {
     isReleaseSort,
     sortReleases,
 } from '@/components/downloads/releaseSort';
+import {
+    changedOptions,
+    loadSearchOptions,
+    saveSearchOptions,
+} from '@/components/downloads/searchOptions';
 import {
     type SheetSummary,
     useSheetSummary,
@@ -611,6 +618,8 @@ const SearchForm = ({
     onSearch,
     onSort,
     onGroup,
+    changed,
+    onOptions,
 }: {
     query: string;
     sort: ReleaseSort;
@@ -618,6 +627,9 @@ const SearchForm = ({
     onSearch: (text: string) => void;
     onSort: (sort: ReleaseSort) => void;
     onGroup: (grouped: boolean) => void;
+    /** Options de recherche changées (indexeurs, catégories, VF). */
+    changed: number;
+    onOptions: () => void;
 }) => {
     const [text, setText] = useState(query);
     useEffect(() => setText(query), [query]);
@@ -658,11 +670,30 @@ const SearchForm = ({
                         w={140}
                     />
                 </Group>
-                <Switch
-                    label="Regrouper par série"
-                    checked={grouped}
-                    onChange={(event) => onGroup(event.currentTarget.checked)}
-                />
+                <Group justify="space-between" gap="xs">
+                    <Switch
+                        label="Regrouper par série"
+                        checked={grouped}
+                        onChange={(event) =>
+                            onGroup(event.currentTarget.checked)
+                        }
+                    />
+                    <Button
+                        size="xs"
+                        variant={changed ? 'light' : 'default'}
+                        leftSection={<IconAdjustments size={14} />}
+                        rightSection={
+                            changed ? (
+                                <Badge size="xs" circle>
+                                    {changed}
+                                </Badge>
+                            ) : null
+                        }
+                        onClick={onOptions}
+                    >
+                        Options
+                    </Button>
+                </Group>
             </Stack>
         </form>
     );
@@ -683,10 +714,25 @@ export const FindMangaPage = () => {
     const sortParam = params.get('sort');
     const sort: ReleaseSort = isReleaseSort(sortParam) ? sortParam : 'seeders';
     const grouped = params.get('group') !== '0';
+    const [options, setOptions] = useState(loadSearchOptions);
+    const [editingOptions, setEditingOptions] = useState(false);
     const status = useQuery(fetchDownloads, []);
     const results = useQuery(
-        () => (query !== null ? searchReleases(query) : Promise.resolve(null)),
-        [query],
+        () =>
+            query !== null
+                ? searchReleases(query, options)
+                : Promise.resolve(null),
+        // Les options ne relancent que les choix envoyés à Prowlarr.
+        [query, options.indexers.join(), options.categories.join()],
+    );
+    // « Sorties en français seulement » : filtré ici, sans nouvelle
+    // recherche.
+    const shown = useMemo(
+        () =>
+            results.data && options.frenchOnly
+                ? results.data.filter((release) => release.french)
+                : results.data,
+        [results.data, options.frenchOnly],
     );
     const [downloads, setDownloads] = useState<Download[]>();
     const [sheets, setSheets] = useState<SheetsByKey>({});
@@ -809,6 +855,8 @@ export const FindMangaPage = () => {
                                     sort: value !== 'seeders' ? value : null,
                                 })
                             }
+                            changed={changedOptions(options)}
+                            onOptions={() => setEditingOptions(true)}
                             onGroup={(value) =>
                                 update({ group: value ? null : '0' })
                             }
@@ -825,17 +873,20 @@ export const FindMangaPage = () => {
                                     Prowlarr interroge les indexeurs…
                                 </Text>
                             </Group>
-                        ) : results.data && results.data.length === 0 ? (
+                        ) : shown && shown.length === 0 ? (
                             <Text c="dimmed" size="sm">
-                                {query
-                                    ? `Aucun résultat pour « ${query} ».`
-                                    : 'Aucune sortie récente.'}
+                                {(query
+                                    ? `Aucun résultat pour « ${query} »`
+                                    : 'Aucune sortie récente') +
+                                    (results.data?.length
+                                        ? ' en français.'
+                                        : '.')}
                             </Text>
                         ) : (
-                            results.data && (
+                            shown && (
                                 <ReleaseList
                                     key={`${query}|${grouped}`}
-                                    releases={results.data}
+                                    releases={shown}
                                     sort={sort}
                                     grouped={grouped}
                                     sheets={sheetsOf}
@@ -855,6 +906,15 @@ export const FindMangaPage = () => {
                     />
                 </Tabs.Panel>
             </Tabs>
+            <SearchOptionsModal
+                opened={editingOptions}
+                options={options}
+                onClose={() => setEditingOptions(false)}
+                onApply={(next) => {
+                    saveSearchOptions(next);
+                    setOptions(next);
+                }}
+            />
             <SheetPicker
                 opened={!!picking}
                 series={picking?.series ?? ''}
