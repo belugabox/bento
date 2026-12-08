@@ -110,15 +110,18 @@ export const summarizeSheets = (details: Details[]): SheetSummary => {
     };
 };
 
-/** Résumé des fiches choisies pour une série ; null avant leur lecture. */
-export const useSheetSummary = (sheets: ChosenSheet[]) => {
+/**
+ * Résumé des fiches choisies pour une série ; null avant leur lecture.
+ * Lues seulement si `load` (une fois lues, le résumé reste).
+ */
+export const useSheetSummary = (sheets: ChosenSheet[], load = true) => {
     const key = sheets.map((s) => `${s.site}:${s.id}`).join(' ');
     const [summary, setSummary] = useState<{
         key: string;
         value: SheetSummary;
     } | null>(null);
     useEffect(() => {
-        if (!key) return;
+        if (!key || !load) return;
         let current = true;
         void Promise.all(
             key.split(' ').map((k) => {
@@ -138,6 +141,6 @@ export const useSheetSummary = (sheets: ChosenSheet[]) => {
         return () => {
             current = false;
         };
-    }, [key]);
+    }, [key, load]);
     return summary?.key === key ? summary.value : null;
 };

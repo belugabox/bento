@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { clearCoverCache } from '@/components/downloads/seriesCovers';
+import { clearFoundSheets } from '@/components/downloads/foundSheets';
 import { clearSheetDetails } from '@/components/downloads/sheetDetails';
 import type { Download, ReleaseResult } from '@/services/api';
 
@@ -89,7 +89,7 @@ const show = (entry: string) =>
 
 afterEach(() => {
     vi.restoreAllMocks();
-    clearCoverCache();
+    clearFoundSheets();
     clearSheetDetails();
 });
 
@@ -182,9 +182,20 @@ describe('FindMangaPage', () => {
                 {
                     id: 'One-Piece',
                     title: 'One Piece',
+                    year: 1997,
+                    authors: 'Eiichiro Oda',
                     coverUrl: 'https://mn.example/one-piece.jpg',
                 },
             ],
+            'GET /metadata/manga-news/series': {
+                id: 'One-Piece',
+                title: 'One Piece',
+                rating: { value: 4.6, count: 300 },
+                age: 10,
+                genres: ['Shonen'],
+                themes: [],
+                summary: 'Luffy veut devenir le roi des pirates.',
+            },
         });
         show('/find?q=Gantz');
         expect(await screen.findByText('4 résultats · 2 séries')).toBeTruthy();
@@ -222,6 +233,21 @@ describe('FindMangaPage', () => {
         expect(
             requests.filter(([, url]) => url.includes('manga-news/search')),
         ).toHaveLength(1);
+        // Fiche trouvée : pré-choisie, lue seulement à l'ouverture.
+        expect(await screen.findByText('1997 · Eiichiro Oda')).toBeTruthy();
+        expect(
+            requests.some(([, url]) => url.includes('manga-news/series')),
+        ).toBe(false);
+        fireEvent.click(screen.getByRole('button', { name: 'One Piece' }));
+        expect(await screen.findByText('★ 4,6')).toBeTruthy();
+        expect(
+            screen.getByText('Luffy veut devenir le roi des pirates.'),
+        ).toBeTruthy();
+        expect(
+            screen
+                .getByRole('link', { name: 'Manga-news : One Piece' })
+                .getAttribute('href'),
+        ).toBe('https://www.manga-news.com/index.php/serie/One-Piece');
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {

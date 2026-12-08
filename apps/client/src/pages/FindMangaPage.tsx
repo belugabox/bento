@@ -42,6 +42,11 @@ import {
 } from '@/components/downloads/SheetPicker';
 import { isActive } from '@/components/downloads/downloadState';
 import {
+    type FoundSheet,
+    foundSheetOf,
+    useFoundSheets,
+} from '@/components/downloads/foundSheets';
+import {
     type ReleaseGroup,
     groupKeyOf,
     groupReleases,
@@ -52,7 +57,6 @@ import {
     isReleaseSort,
     sortReleases,
 } from '@/components/downloads/releaseSort';
-import { useSeriesCovers } from '@/components/downloads/seriesCovers';
 import {
     type SheetSummary,
     useSheetSummary,
@@ -387,23 +391,32 @@ const SheetFacts = ({ summary }: { summary: SheetSummary }) => {
 const GroupItem = ({
     group,
     cover,
-    autoCover,
     sheets,
+    found,
+    opened,
     isSent,
     onSheets,
     onDownload,
 }: {
     group: ReleaseGroup;
-    /** Couverture de Bento, ou de la fiche Manga-news choisie. */
+    /** Couverture de Bento. */
     cover?: string;
-    /** Couverture trouvée par recherche sur Manga-news. */
-    autoCover?: string;
+    /** Fiches choisies, ou celle trouvée sur Manga-news (pré-choisie). */
     sheets: ChosenSheet[];
+    /** Fiche trouvée, quand elle est celle de `sheets`. */
+    found?: FoundSheet;
+    opened: boolean;
     isSent: (release: ReleaseResult) => boolean;
     onSheets: () => void;
     onDownload: (release: ReleaseResult) => void;
 }) => {
-    const summary = useSheetSummary(sheets);
+    // Fiches choisies : lues tout de suite ; fiche trouvée : à l'ouverture
+    // seulement (une requête vers Manga-news par série regardée).
+    const summary = useSheetSummary(sheets, opened || !found);
+    const brief =
+        found && !summary
+            ? [found.year, found.authors].filter(Boolean).join(' · ')
+            : '';
     const count = group.releases.length;
     const seeders = Math.max(...group.releases.map((r) => r.seeders));
     return (
@@ -412,7 +425,12 @@ const GroupItem = ({
                 <Accordion.Control aria-label={group.series}>
                     <Group gap="sm" wrap="nowrap">
                         <Cover
-                            src={cover ?? summary?.coverUrl ?? autoCover}
+                            src={
+                                cover ??
+                                sheets.find((sheet) => sheet.coverUrl)
+                                    ?.coverUrl ??
+                                summary?.coverUrl
+                            }
                             alt={group.series}
                         />
                         <Stack gap={4} style={{ minWidth: 0 }}>
@@ -445,6 +463,11 @@ const GroupItem = ({
                                 </Text>
                             </Group>
                             {summary && <SheetFacts summary={summary} />}
+                            {brief && (
+                                <Text size="xs" c="dimmed">
+                                    {brief}
+                                </Text>
+                            )}
                         </Stack>
                     </Group>
                 </Accordion.Control>
@@ -473,8 +496,8 @@ const GroupItem = ({
 
 /**
  * Résultats, par série (repliées, sauf une série seule) ou en liste.
- * Couvertures : celle de Bento, sinon celle de la fiche choisie, sinon
- * celle trouvée sur Manga-news.
+ * Couvertures : celle de Bento, sinon celle de la fiche choisie (ou
+ * trouvée sur Manga-news).
  */
 const ReleaseList = ({
     releases,
@@ -488,7 +511,8 @@ const ReleaseList = ({
     releases: ReleaseResult[];
     sort: ReleaseSort;
     grouped: boolean;
-    sheets: SheetsByKey;
+    /** Fiches choisies par série (sans choix : celle trouvée). */
+    sheets: (key: string) => ChosenSheet[];
     isSent: (release: ReleaseResult) => boolean;
     onSheets: (picking: Picking) => void;
     onDownload: (release: ReleaseResult) => void;
@@ -504,20 +528,19 @@ const ReleaseList = ({
     const [opened, setOpened] = useState<string[]>(() =>
         groups.length === 1 ? [groups[0]!.key] : [],
     );
-    const foundCover = useSeriesCovers(groups);
+    const foundSheet = useFoundSheets(groups);
 
     const coverOf = (group: ReleaseGroup) =>
-        group.inBento
-            ? seriesCoverUrl(
-                  {
-                      id: group.inBento.seriesId,
-                      coverUpdatedAt: group.inBento.coverUpdatedAt,
-                      coverVolumeId: group.inBento.coverVolumeId,
-                      coverVolumeVersion: group.inBento.coverVolumeVersion,
-                  },
-                  'small',
-              )
-            : sheets[group.key]?.find((sheet) => sheet.coverUrl)?.coverUrl;
+        group.inBento &&
+        seriesCoverUrl(
+            {
+                id: group.inBento.seriesId,
+                coverUpdatedAt: group.inBento.coverUpdatedAt,
+                coverVolumeId: group.inBento.coverVolumeId,
+                coverVolumeVersion: group.inBento.coverVolumeVersion,
+            },
+            'small',
+        );
 
     return (
         <Stack gap="sm">
@@ -537,9 +560,14 @@ const ReleaseList = ({
                         <GroupItem
                             key={group.key}
                             group={group}
-                            cover={coverOf(group)}
-                            autoCover={foundCover(group.key)}
-                            sheets={sheets[group.key] ?? []}
+                            cover={coverOf(group) || undefined}
+                            sheets={sheets(group.key)}
+                            found={
+                                sheets(group.key)[0] === foundSheet(group.key)
+                                    ? foundSheet(group.key)
+                                    : undefined
+                            }
+                            opened={opened.includes(group.key)}
                             isSent={isSent}
                             onSheets={() =>
                                 onSheets({
@@ -556,7 +584,7 @@ const ReleaseList = ({
                     <ReleaseRow
                         key={release.guid}
                         release={release}
-                        sheets={sheets[groupKeyOf(release)] ?? []}
+                        sheets={sheets(groupKeyOf(release))}
                         sent={isSent(release)}
                         onSheets={() =>
                             onSheets({
@@ -661,6 +689,12 @@ export const FindMangaPage = () => {
     );
     const [downloads, setDownloads] = useState<Download[]>();
     const [sheets, setSheets] = useState<SheetsByKey>({});
+    // Sans choix, la fiche Manga-news de même nom trouvée pour la série.
+    const sheetsOf = (key: string): ChosenSheet[] => {
+        if (sheets[key]) return sheets[key];
+        const found = foundSheetOf(key);
+        return found ? [found] : [];
+    };
     const [sentGuids, setSentGuids] = useState<Set<string>>(new Set());
     const [picking, setPicking] = useState<Picking | null>(null);
     const [sending, setSending] = useState<ReleaseResult | null>(null);
@@ -801,7 +835,7 @@ export const FindMangaPage = () => {
                                     releases={results.data}
                                     sort={sort}
                                     grouped={grouped}
-                                    sheets={sheets}
+                                    sheets={sheetsOf}
                                     isSent={isSent}
                                     onSheets={setPicking}
                                     onDownload={setSending}
@@ -821,7 +855,7 @@ export const FindMangaPage = () => {
             <SheetPicker
                 opened={!!picking}
                 series={picking?.series ?? ''}
-                chosen={picking ? (sheets[picking.key] ?? []) : []}
+                chosen={picking ? sheetsOf(picking.key) : []}
                 onClose={() => setPicking(null)}
                 onChoose={(chosen) => {
                     if (!picking) return;
@@ -830,7 +864,7 @@ export const FindMangaPage = () => {
             />
             <SendModal
                 release={sending}
-                sheets={sendingKey ? (sheets[sendingKey] ?? []) : []}
+                sheets={sendingKey ? sheetsOf(sendingKey) : []}
                 onClose={() => setSending(null)}
                 onSent={(list) => {
                     if (sending) {
