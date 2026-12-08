@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { clearCoverCache } from '@/components/downloads/seriesCovers';
 import type { Download, ReleaseResult } from '@/services/api';
 
 import { FindMangaPage } from './FindMangaPage';
@@ -22,6 +23,7 @@ const release = (
     indexer: 'Tracker',
     infoUrl: 'https://tracker.example/42',
     series: 'Gantz',
+    seriesKey: 'gantz',
     volumes: null,
     volumesLabel: null,
     complete: false,
@@ -84,7 +86,10 @@ const show = (entry: string) =>
         </MantineProvider>,
     );
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+    vi.restoreAllMocks();
+    clearCoverCache();
+});
 
 describe('FindMangaPage', () => {
     it('says when Prowlarr and Transmission are not set up', async () => {
@@ -95,7 +100,7 @@ describe('FindMangaPage', () => {
         expect(await screen.findByText(/ne sont pas configurés/)).toBeTruthy();
     });
 
-    it('lists the results, the most shared and French first', async () => {
+    it('lists the results, the most shared and French first, without groups', async () => {
         mockServer({
             'GET /downloads/search': [
                 release('A', { seeders: 4 }),
@@ -108,13 +113,16 @@ describe('FindMangaPage', () => {
                         name: 'Gantz',
                         have: [1, 2],
                         count: 2,
+                        coverUpdatedAt: null,
+                        coverVolumeId: null,
+                        coverVolumeVersion: null,
                     },
                 }),
                 release('C', { seeders: 10, inTransmission: true }),
             ],
             'GET /downloads': { enabled: true, error: null, downloads: [] },
         });
-        show('/find?q=Gantz');
+        show('/find?q=Gantz&group=0');
         expect(await screen.findByText('3 résultats')).toBeTruthy();
         expect(
             screen.getAllByText(/^Gantz [ABC]$/).map((t) => t.textContent),
@@ -123,6 +131,95 @@ describe('FindMangaPage', () => {
         expect(screen.getByText('T01–T05')).toBeTruthy();
         expect(screen.getByText('Déjà dans Bento : 1, 2')).toBeTruthy();
         expect(screen.getByText('Dans Transmission')).toBeTruthy();
+    });
+
+    it('groups the results by series, closed, with their covers', async () => {
+        const inBento = {
+            seriesId: 3,
+            name: 'Gantz',
+            have: [],
+            count: 37,
+            coverUpdatedAt: '2026-12-01',
+            coverVolumeId: null,
+            coverVolumeVersion: null,
+        };
+        mockServer({
+            'GET /downloads/search': [
+                release('T05', {
+                    title: 'Gantz T05',
+                    seeders: 30,
+                    volumes: { from: 5, to: 5 },
+                    inBento,
+                }),
+                release('T02', {
+                    title: 'Gantz T02',
+                    seeders: 2,
+                    volumes: { from: 2, to: 2 },
+                    inBento,
+                }),
+                release('pack', {
+                    title: 'Gantz T01-T37',
+                    seeders: 1,
+                    volumes: { from: 1, to: 37 },
+                    inBento,
+                }),
+                release('OP', {
+                    title: 'One Piece T01',
+                    series: 'One Piece',
+                    seriesKey: 'one piece',
+                    seeders: 10,
+                }),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'GET /metadata/manga-news/search': [
+                {
+                    id: 'One-Piece-Party',
+                    title: 'One Piece Party',
+                    coverUrl: 'https://mn.example/party.jpg',
+                },
+                {
+                    id: 'One-Piece',
+                    title: 'One Piece',
+                    coverUrl: 'https://mn.example/one-piece.jpg',
+                },
+            ],
+        });
+        show('/find?q=Gantz');
+        expect(await screen.findByText('4 résultats · 2 séries')).toBeTruthy();
+        // Séries dans l'ordre de leur meilleur torrent ; packs, puis tomes.
+        expect(
+            screen
+                .getAllByText(/^(Gantz|One Piece) /)
+                .map((t) => t.textContent),
+        ).toEqual(['Gantz T01-T37', 'Gantz T02', 'Gantz T05', 'One Piece T01']);
+        expect(screen.getByText('Dans Bento (37 tomes)')).toBeTruthy();
+        // Séries repliées : on ouvre celle qui intéresse.
+        expect(
+            screen.queryAllByRole('button', { name: 'Télécharger' }),
+        ).toHaveLength(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Gantz' }));
+        await vi.waitFor(() =>
+            expect(
+                screen.getAllByRole('button', { name: 'Télécharger' }),
+            ).toHaveLength(3),
+        );
+        expect(screen.getAllByRole('button', { name: 'Fiches' })).toHaveLength(
+            2,
+        );
+        expect(
+            screen.getByRole('img', { name: 'Gantz' }).getAttribute('src'),
+        ).toBe('/api/series/3/cover?v=2026-12-01&size=small');
+        await vi.waitFor(() =>
+            expect(
+                screen
+                    .getByRole('img', { name: 'One Piece' })
+                    .getAttribute('src'),
+            ).toBe('https://mn.example/one-piece.jpg'),
+        );
+        // Une seule recherche Manga-news : Gantz a sa couverture dans Bento.
+        expect(
+            requests.filter(([, url]) => url.includes('manga-news/search')),
+        ).toHaveLength(1);
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {

@@ -1,0 +1,67 @@
+import type { ReleaseResult } from '@/services/api';
+
+import { type ReleaseSort, sortReleases } from './releaseSort';
+
+/** Torrents d'une même série (nom lu dans leur titre). */
+export type ReleaseGroup = {
+    key: string;
+    /** Nom affiché : celui de la série dans Bento, sinon le plus lu. */
+    series: string;
+    inBento: ReleaseResult['inBento'];
+    releases: ReleaseResult[];
+};
+
+/**
+ * Clé de la série d'un résultat : ses fiches et sa couverture valent pour
+ * tous ses torrents. Sans série lisible, le résultat est seul.
+ */
+export const groupKeyOf = (release: ReleaseResult) =>
+    release.seriesKey || `guid:${release.guid}`;
+
+const mostCommon = (names: string[]) => {
+    const counts = new Map<string, number>();
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+};
+
+// Packs (plusieurs tomes, intégrale, sans numéro) d'abord, puis les tomes
+// dans l'ordre.
+const packFirst = (release: ReleaseResult) =>
+    !release.volumes || release.volumes.from !== release.volumes.to ? 0 : 1;
+
+/**
+ * Résultats par série : les séries dans l'ordre de leur meilleur torrent
+ * pour le tri choisi ; dans chaque série, les packs puis les tomes par
+ * numéro (le tri choisi départage).
+ */
+export const groupReleases = (
+    releases: ReleaseResult[],
+    sort: ReleaseSort,
+): ReleaseGroup[] => {
+    const groups = new Map<string, ReleaseResult[]>();
+    for (const release of sortReleases(releases, sort)) {
+        const key = groupKeyOf(release);
+        groups.set(key, [...(groups.get(key) ?? []), release]);
+    }
+    return [...groups].map(([key, items]) => {
+        const inBento = items.find((r) => r.inBento)?.inBento ?? null;
+        return {
+            key,
+            series:
+                inBento?.name ??
+                mostCommon(items.map((r) => r.series).filter(Boolean)) ??
+                items[0]!.title,
+            inBento,
+            releases: items
+                .map((release, rank) => ({ release, rank }))
+                .sort(
+                    (a, b) =>
+                        packFirst(a.release) - packFirst(b.release) ||
+                        (a.release.volumes?.from ?? 0) -
+                            (b.release.volumes?.from ?? 0) ||
+                        a.rank - b.rank,
+                )
+                .map(({ release }) => release),
+        };
+    });
+};

@@ -120,7 +120,16 @@ describe('search', () => {
             series: 'Gantz',
             volumesLabel: 'T01–T05',
             french: true,
-            inBento: { name: 'Gantz', have: [1, 2], count: 2 },
+            seriesKey: 'gantz',
+            inBento: {
+                name: 'Gantz',
+                have: [1, 2],
+                count: 2,
+                // Couverture de la série, comme dans la bibliothèque.
+                coverVolumeId: expect.any(Number),
+                coverVolumeVersion: expect.any(Number),
+                coverUpdatedAt: null,
+            },
             inTransmission: false,
             sent: false,
         });

@@ -17,6 +17,7 @@ const release = (
     indexer: 'Tracker',
     infoUrl: null,
     series: guid,
+    seriesKey: guid,
     volumes: null,
     volumesLabel: null,
     complete: false,

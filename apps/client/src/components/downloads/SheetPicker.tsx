@@ -22,6 +22,8 @@ export type ChosenSheet = {
     site: 'manga-news' | 'bedetheque';
     id: string;
     title: string;
+    /** Couverture de la fiche (Manga-news), pour l'en-tête de la série. */
+    coverUrl?: string;
 };
 
 const SITES = ['manga-news', 'bedetheque'] as const;
@@ -31,6 +33,7 @@ type Found = {
     id: string;
     title: string;
     detail?: string;
+    coverUrl?: string;
 };
 
 type SiteResults =
@@ -44,6 +47,7 @@ const searchOn = async (site: Site, text: string): Promise<Found[]> =>
               id: r.id,
               title: r.title,
               detail: [r.year, r.authors].filter(Boolean).join(' · '),
+              coverUrl: r.coverUrl,
           }))
         : (await searchBedetheque(text)).map((r) => ({
               id: r.id,
@@ -129,13 +133,16 @@ export const SheetPicker = ({
             const id = picked[site];
             if (!id) return [];
             const siteResults = results[site];
-            const title =
-                (siteResults.state === 'done' &&
-                    siteResults.results.find((r) => r.id === id)?.title) ||
-                chosen.find((sheet) => sheet.site === site && sheet.id === id)
-                    ?.title ||
-                id;
-            return [{ site, id, title }];
+            const found =
+                siteResults.state === 'done'
+                    ? siteResults.results.find((r) => r.id === id)
+                    : undefined;
+            const before = chosen.find(
+                (sheet) => sheet.site === site && sheet.id === id,
+            );
+            const title = found?.title || before?.title || id;
+            const coverUrl = found?.coverUrl ?? before?.coverUrl;
+            return [{ site, id, title, ...(coverUrl && { coverUrl }) }];
         });
         onChoose(sheets);
         onClose();

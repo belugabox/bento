@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 
 import type { Db } from '../db';
 import { downloads, libraries, series, volumes } from '../db/schema';
+import { coverVolumeSql } from '../library/catalog';
 import { draftSettingsOf, saveDraftSettings } from '../library/draftSettings';
 import { DRAFT_FOLDER, draftGroupOf, resolveInLibrary } from '../library/paths';
 import { seriesNameKey } from '../metadata/seriesNames';
@@ -150,16 +151,44 @@ export class Downloads {
             .leftJoin(volumes, eq(volumes.seriesId, series.id))
             .where(eq(series.libraryId, libraryId))
             .all();
+        // Couverture de chaque série (même adresse que dans la bibliothèque).
+        const covers = new Map(
+            this.db
+                .select({
+                    id: series.id,
+                    coverUpdatedAt: series.coverUpdatedAt,
+                    ...coverVolumeSql,
+                })
+                .from(series)
+                .where(eq(series.libraryId, libraryId))
+                .all()
+                .map(({ id, ...cover }) => [id, cover]),
+        );
         const byKey = new Map<
             string,
-            { id: number; name: string; numbers: Set<number> }
+            {
+                id: number;
+                name: string;
+                numbers: Set<number>;
+                cover: {
+                    coverUpdatedAt: Date | null;
+                    coverVolumeId: number | null;
+                    coverVolumeVersion: number | null;
+                };
+            }
         >();
         for (const row of rows) {
             const key = seriesNameKey(row.name);
+            const cover = covers.get(row.id);
             const entry = byKey.get(key) ?? {
                 id: row.id,
                 name: row.name,
                 numbers: new Set<number>(),
+                cover: {
+                    coverUpdatedAt: cover?.coverUpdatedAt ?? null,
+                    coverVolumeId: cover?.coverVolumeId ?? null,
+                    coverVolumeVersion: cover?.coverVolumeVersion ?? null,
+                },
             };
             if (
                 row.kind === 'volume' &&
@@ -230,6 +259,8 @@ export class Downloads {
                 indexer: release.indexer,
                 infoUrl: release.infoUrl,
                 series: info.series,
+                // Regroupement par série (sans casse ni ponctuation).
+                seriesKey: info.series ? seriesNameKey(info.series) : '',
                 volumes: info.volumes,
                 volumesLabel: volumesLabel(info),
                 complete: info.complete,
@@ -241,6 +272,7 @@ export class Downloads {
                           // Tomes du torrent déjà là (tous, sans numéro).
                           have: info.volumes && !info.kind ? have : [],
                           count: match.numbers.size,
+                          ...match.cover,
                       }
                     : null,
                 inTransmission:
