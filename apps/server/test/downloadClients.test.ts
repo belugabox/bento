@@ -64,6 +64,52 @@ describe('Prowlarr', () => {
         });
     });
 
+    it('searches the latest comics and mangas without text', async () => {
+        const site = fake((url) =>
+            url.includes('/api/v1/indexer')
+                ? json([
+                      {
+                          enable: true,
+                          capabilities: {
+                              categories: [
+                                  {
+                                      id: 7000,
+                                      name: 'Books',
+                                      subCategories: [
+                                          { id: 107103, name: 'Books/Mangas' },
+                                          { id: 107101, name: 'Books/Presse' },
+                                      ],
+                                  },
+                              ],
+                          },
+                      },
+                      {
+                          enable: false,
+                          capabilities: {
+                              categories: [{ id: 109999, name: 'Manga' }],
+                          },
+                      },
+                  ])
+                : json([release]),
+        );
+        const prowlarr = new Prowlarr(
+            'http://prowlarr:9696',
+            'secret',
+            site.fn,
+        );
+        expect(await prowlarr.search('')).toHaveLength(1);
+        await prowlarr.search('');
+        const searches = site.calls
+            .map(([address]) => new URL(String(address)))
+            .filter((url) => url.pathname === '/api/v1/search');
+        expect(searches[0]!.searchParams.getAll('categories')).toEqual([
+            '7030',
+            '107103',
+        ]);
+        // Catégories des indexeurs relues une fois.
+        expect(site.calls).toHaveLength(3);
+    });
+
     it('says when the key is refused', async () => {
         const prowlarr = new Prowlarr(
             'http://prowlarr:9696',

@@ -250,6 +250,21 @@ describe('FindMangaPage', () => {
         ).toBe('https://www.manga-news.com/index.php/serie/One-Piece');
     });
 
+    it('searches with an empty field: the latest releases', async () => {
+        mockServer({
+            'GET /downloads/search': [release('A')],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Chercher' }),
+        );
+        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
+        expect(
+            requests.find(([, url]) => url.includes('/downloads/search'))?.[1],
+        ).toMatch(/\/downloads\/search\?q=$/);
+    });
+
     it('chooses a sheet, then sends the torrent with it', async () => {
         mockServer({
             'GET /downloads/search': [release('A')],

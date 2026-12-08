@@ -29,9 +29,15 @@ const release = (guid: string, title: string, more: Partial<Release> = {}) =>
     }) satisfies Release;
 
 /** Faux Prowlarr : résultats donnés, .torrent factice. */
+// Recherches reçues par le faux Prowlarr.
+let prowlarrQueries: string[] = [];
+
 const fakeProwlarr = (results: Release[]) =>
     ({
-        search: async () => results,
+        search: async (query: string) => {
+            prowlarrQueries.push(query);
+            return results;
+        },
         torrent: async () => ({ metainfo: 'ZA==' }),
     }) as unknown as Prowlarr;
 
@@ -146,10 +152,12 @@ describe('search', () => {
         });
     });
 
-    it('refuses a query that is too short', async () => {
-        await expect(service([]).downloads.search(' a ')).rejects.toThrow(
-            'trop courte',
-        );
+    it('searches without text: the latest releases', async () => {
+        prowlarrQueries = [];
+        const { downloads } = service([release('g1', 'Gantz T02 FRENCH')]);
+        const results = await downloads.search('  ');
+        expect(prowlarrQueries).toEqual(['']);
+        expect(results).toMatchObject([{ series: 'Gantz' }]);
     });
 });
 

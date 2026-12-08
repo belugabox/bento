@@ -202,10 +202,12 @@ export class Downloads {
         return byKey;
     };
 
-    /** Résultats de Prowlarr, avec ce que Bento en sait. */
+    /**
+     * Résultats de Prowlarr, avec ce que Bento en sait. Sans texte : les
+     * dernières sorties de la catégorie.
+     */
     search = async (query: string) => {
         const text = query.trim();
-        if (text.length < 2) throw badRequest('Recherche trop courte');
         const releases = await this.prowlarr.search(text);
         this.remember(releases);
         const library = this.library();

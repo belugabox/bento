@@ -632,7 +632,7 @@ const SearchForm = ({
                 <Group gap="xs" align="end">
                     <TextInput
                         label="Manga"
-                        placeholder="Nom de la série, tome…"
+                        placeholder="Nom de la série, tome… (vide : dernières sorties)"
                         value={text}
                         onChange={(event) => setText(event.currentTarget.value)}
                         style={{ flex: 1, minWidth: 200 }}
@@ -678,13 +678,14 @@ const SearchForm = ({
 export const FindMangaPage = () => {
     const [params, setParams] = useSearchParams();
     const tab = params.get('tab') === 'sent' ? 'sent' : 'search';
-    const query = params.get('q') ?? '';
+    // Recherche lancée, même vide (`?q=` : les dernières sorties).
+    const query = params.get('q');
     const sortParam = params.get('sort');
     const sort: ReleaseSort = isReleaseSort(sortParam) ? sortParam : 'seeders';
     const grouped = params.get('group') !== '0';
     const status = useQuery(fetchDownloads, []);
     const results = useQuery(
-        () => (query ? searchReleases(query) : Promise.resolve(null)),
+        () => (query !== null ? searchReleases(query) : Promise.resolve(null)),
         [query],
     );
     const [downloads, setDownloads] = useState<Download[]>();
@@ -703,7 +704,7 @@ export const FindMangaPage = () => {
     const update = (changes: Record<string, string | null>) => {
         const next = new URLSearchParams(params);
         for (const [key, value] of Object.entries(changes)) {
-            if (value) next.set(key, value);
+            if (value !== null) next.set(key, value);
             else next.delete(key);
         }
         setParams(next, { replace: true });
@@ -799,10 +800,10 @@ export const FindMangaPage = () => {
                 <Tabs.Panel value="search">
                     <Stack>
                         <SearchForm
-                            query={query}
+                            query={query ?? ''}
                             sort={sort}
                             grouped={grouped}
-                            onSearch={(text) => update({ q: text || null })}
+                            onSearch={(text) => update({ q: text })}
                             onSort={(value) =>
                                 update({
                                     sort: value !== 'seeders' ? value : null,
@@ -817,7 +818,7 @@ export const FindMangaPage = () => {
                                 {results.error.message}
                             </Alert>
                         )}
-                        {results.loading && query ? (
+                        {results.loading && query !== null ? (
                             <Group justify="center" p="md">
                                 <Loader size="sm" />
                                 <Text size="sm" c="dimmed">
@@ -826,7 +827,9 @@ export const FindMangaPage = () => {
                             </Group>
                         ) : results.data && results.data.length === 0 ? (
                             <Text c="dimmed" size="sm">
-                                Aucun résultat pour « {query} ».
+                                {query
+                                    ? `Aucun résultat pour « ${query} ».`
+                                    : 'Aucune sortie récente.'}
                             </Text>
                         ) : (
                             results.data && (
