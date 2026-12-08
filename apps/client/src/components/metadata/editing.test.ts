@@ -6,6 +6,7 @@ import {
     type EditableVolume,
     type Edits,
     applySheetValues,
+    autoFillValues,
     changesOf,
     chosenValues,
     comparisonRows,
@@ -695,5 +696,34 @@ describe('targetLabel', () => {
         ).toBe('Part 1 #01 (2014)');
         expect(targetLabel('Gantz/Gantz HS01.cbz')).toBe('HS01');
         expect(targetLabel('Spirale/Spirale (2021).cbz')).toBe('(2021)');
+    });
+});
+
+describe('autoFillValues', () => {
+    it('fills empty fields only, each from its preferred site', () => {
+        expect(
+            autoFillValues(
+                { Series: 'Gantz', Writer: 'Hiroya Oku' },
+                [
+                    {
+                        site: 'manga-news',
+                        values: {
+                            Series: 'Gantz (Perfect)',
+                            Writer: 'Oku',
+                            Publisher: 'Tonkam',
+                            Period: '2000',
+                        },
+                    },
+                    {
+                        site: 'wikipedia',
+                        values: {
+                            Publisher: 'Delcourt',
+                            Period: '2000 – 2013',
+                        },
+                    },
+                ],
+                DEFAULT_SOURCE_PRIORITY,
+            ),
+        ).toEqual({ Publisher: 'Tonkam', Period: '2000 – 2013' });
     });
 });

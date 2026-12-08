@@ -10,6 +10,9 @@ import { PageReader } from './archive/archive';
 import { recoveryLink } from './auth/links';
 import { loadConfig } from './config';
 import { openDatabase } from './db';
+import { Downloads } from './downloads/downloads';
+import { Prowlarr } from './downloads/prowlarr';
+import { Transmission } from './downloads/transmission';
 import { syncLibraries } from './library/catalog';
 import { CompressionQueue } from './library/compression';
 import { SeriesCovers } from './library/covers';
@@ -118,6 +121,27 @@ const maintenance = new NightMaintenance({
 });
 if (!offline) maintenance.start();
 
+// « Trouver des mangas » : seulement avec Prowlarr et Transmission.
+const downloads =
+    config.PROWLARR_URL && config.PROWLARR_API_KEY && config.TRANSMISSION_URL
+        ? new Downloads(
+              database.db,
+              new Prowlarr(config.PROWLARR_URL, config.PROWLARR_API_KEY),
+              new Transmission(
+                  config.TRANSMISSION_URL,
+                  config.TRANSMISSION_USER,
+                  config.TRANSMISSION_PASSWORD,
+              ),
+              {
+                  type: config.TRANSMISSION_TYPE,
+                  downloadDir: config.TRANSMISSION_DOWNLOAD_DIR,
+              },
+              logger,
+          )
+        : undefined;
+// Arrivée des brouillons dans `_draft` (rien sans les fichiers).
+if (downloads && !offline) downloads.start();
+
 /** Scanne les bibliothèques l'une après l'autre. */
 const scanAll = async (libraryIds: number[]) => {
     // Mise à jour en cours : Bento va s'arrêter.
@@ -142,6 +166,7 @@ const app = new Hono()
             files,
             compression,
             maintenance,
+            downloads,
             covers: new SeriesCovers(database.db, pages, config.COVERS_PATH),
             settings,
             wikipedia: new Wikipedia(),

@@ -169,6 +169,7 @@ describe('drafts', () => {
                 rating: null,
                 coverUpdatedAt: null,
                 archivedAt: null,
+                autoFill: false,
                 completeness: null,
             },
             {
@@ -191,6 +192,7 @@ describe('drafts', () => {
                 rating: null,
                 coverUpdatedAt: null,
                 archivedAt: null,
+                autoFill: false,
                 completeness: expect.objectContaining({ percent: 0 }),
             },
             {
@@ -216,6 +218,7 @@ describe('drafts', () => {
                 rating: null,
                 coverUpdatedAt: null,
                 archivedAt: null,
+                autoFill: false,
                 completeness: null,
             },
         ]);

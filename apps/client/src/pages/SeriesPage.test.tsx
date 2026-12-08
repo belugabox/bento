@@ -19,6 +19,7 @@ const READER: CurrentUser = {
     maxAge: null,
     preview: null,
     canInvite: false,
+    canDownload: false,
 };
 
 const volume = (

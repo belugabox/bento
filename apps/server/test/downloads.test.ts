@@ -1,0 +1,344 @@
+import { stat, unlink, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { createApi } from '../src/api';
+import { Downloads } from '../src/downloads/downloads';
+import type { Prowlarr, Release } from '../src/downloads/prowlarr';
+import type {
+    Transmission,
+    TransmissionTorrent,
+} from '../src/downloads/transmission';
+import { draftSettingsOf } from '../src/library/draftSettings';
+import { authDeps, sessionCookie, setup, silent, writeCbz } from './helpers';
+
+const release = (guid: string, title: string, more: Partial<Release> = {}) =>
+    ({
+        guid,
+        title,
+        size: 1000,
+        seeders: 3,
+        leechers: 0,
+        publishDate: null,
+        indexer: 'Tracker',
+        indexerId: 1,
+        infoUrl: null,
+        infoHash: null,
+        downloadUrl: `http://prowlarr/${guid}`,
+        magnetUrl: null,
+        ...more,
+    }) satisfies Release;
+
+/** Faux Prowlarr : résultats donnés, .torrent factice. */
+const fakeProwlarr = (results: Release[]) =>
+    ({
+        search: async () => results,
+        torrent: async () => ({ metainfo: 'ZA==' }),
+    }) as unknown as Prowlarr;
+
+/** Faux Transmission en mémoire. */
+const fakeTransmission = () => {
+    const torrents = new Map<string, TransmissionTorrent>();
+    const removed: { hash: string; files: boolean }[] = [];
+    let next = 1;
+    const client = {
+        add: async () => {
+            const hash = `hash${next++}`;
+            torrents.set(hash, {
+                hashString: hash,
+                name: 'Gantz',
+                status: 4,
+                percentDone: 0.5,
+                rateDownload: 100,
+                eta: 60,
+                error: 0,
+                errorString: '',
+                labels: [],
+                files: [],
+                sizeWhenDone: 1000,
+            });
+            return { hash, name: 'Gantz', duplicate: false };
+        },
+        setLabels: async (hash: string, labels: string[]) => {
+            torrents.get(hash)!.labels = labels;
+        },
+        get: async (hashes?: string[]) =>
+            [...torrents.values()].filter(
+                (t) => !hashes || hashes.includes(t.hashString),
+            ),
+        labels: async () =>
+            [...torrents.values()].map((t) => ({
+                hash: t.hashString,
+                labels: t.labels,
+            })),
+        start: async (hash: string) => {
+            torrents.get(hash)!.status = 4;
+        },
+        stop: async (hash: string) => {
+            torrents.get(hash)!.status = 0;
+        },
+        remove: async (hash: string, files: boolean) => {
+            torrents.delete(hash);
+            removed.push({ hash, files });
+        },
+        downloadDir: async () => '/downloads',
+        freeSpace: async () => 5_000_000,
+    };
+    return { client: client as unknown as Transmission, torrents, removed };
+};
+
+let ctx: Awaited<ReturnType<typeof setup>>;
+beforeEach(async () => {
+    ctx = await setup();
+    await writeCbz(ctx.file('Gantz/Gantz T01.cbz'));
+    await writeCbz(ctx.file('Gantz/Gantz T02.cbz'));
+    await ctx.scanner.scan(ctx.library.id);
+});
+afterEach(() => ctx.cleanup());
+
+const service = (results: Release[], transmission = fakeTransmission()) => ({
+    downloads: new Downloads(
+        ctx.db,
+        fakeProwlarr(results),
+        transmission.client,
+        { type: 'manga' },
+        silent,
+    ),
+    transmission,
+});
+
+describe('search', () => {
+    it('tells what is already in Bento, in Transmission or sent', async () => {
+        const { downloads, transmission } = service([
+            release('g1', 'Gantz T01-T05 FRENCH CBZ'),
+            release('g2', 'Akira Intégrale'),
+            release('g3', 'Gantz T10 VOSTFR'),
+        ]);
+        await transmission.client.add({ metainfo: '' });
+        await transmission.client.setLabels('hash1', ['tracker:g3']);
+        const results = await downloads.search('Gantz');
+        expect(results[0]).toMatchObject({
+            series: 'Gantz',
+            volumesLabel: 'T01–T05',
+            french: true,
+            inBento: { name: 'Gantz', have: [1, 2], count: 2 },
+            inTransmission: false,
+            sent: false,
+        });
+        expect(results[0]).not.toHaveProperty('downloadUrl');
+        expect(results[1]).toMatchObject({
+            series: 'Akira',
+            volumesLabel: 'Intégrale',
+            inBento: null,
+        });
+        expect(results[2]).toMatchObject({
+            french: false,
+            inBento: { have: [] },
+            inTransmission: true,
+        });
+    });
+
+    it('refuses a query that is too short', async () => {
+        await expect(service([]).downloads.search(' a ')).rejects.toThrow(
+            'trop courte',
+        );
+    });
+});
+
+describe('send and follow', () => {
+    it('adds the torrent with the beluga-box labels', async () => {
+        const { downloads, transmission } = service([
+            release('https://t/1,2', 'Gantz T03 FRENCH'),
+        ]);
+        await downloads.search('Gantz');
+        const list = await downloads.send(
+            'https://t/1,2',
+            [{ site: 'manga-news', id: 'Gantz' }],
+            null,
+        );
+        expect(transmission.torrents.get('hash1')!.labels).toEqual([
+            'tracker:https://t/1 2',
+            'type:manga',
+            'indexer:Tracker',
+            'bento',
+        ]);
+        expect(list.downloads).toEqual([
+            expect.objectContaining({
+                name: 'Gantz T03 FRENCH',
+                state: 'downloading',
+                progress: 0.5,
+                etaSeconds: 60,
+                sources: [{ site: 'manga-news', id: 'Gantz' }],
+            }),
+        ]);
+        expect((await downloads.search('Gantz'))[0]!.sent).toBe(true);
+    });
+
+    it('asks to search again for a forgotten result', async () => {
+        await expect(
+            service([]).downloads.send('unknown', [], null),
+        ).rejects.toThrow('relance la recherche');
+    });
+
+    it('waits for complete files in _draft, then gives the sheets to the draft', async () => {
+        const { downloads, transmission } = service([
+            release('g1', 'Akira T01-T02 FRENCH'),
+        ]);
+        await downloads.search('Akira');
+        await downloads.send('g1', [{ site: 'bedetheque', id: '123' }], null);
+        // Le vrai fichier, pour connaître sa taille.
+        await writeCbz(ctx.file('_draft/Akira pack/Akira T01.cbz'));
+        const size = (await stat(ctx.file('_draft/Akira pack/Akira T01.cbz')))
+            .size;
+        const torrent = transmission.torrents.get('hash1')!;
+        torrent.percentDone = 1;
+        torrent.files = [
+            { name: 'Akira pack/Akira T01.cbz', length: size },
+            { name: 'Akira pack/Akira T02.cbz', length: size },
+            { name: 'Akira pack/infos.nfo', length: 10 },
+        ];
+        // T02 manque encore, puis arrive à moitié.
+        expect((await downloads.list()).downloads[0]!.state).toBe('downloaded');
+        await writeFile(ctx.file('_draft/Akira pack/Akira T02.cbz'), 'x');
+        expect((await downloads.list()).downloads[0]!.state).toBe('downloaded');
+        await writeCbz(ctx.file('_draft/Akira pack/Akira T02.cbz'));
+        const [arrived] = (await downloads.list()).downloads;
+        expect(arrived).toMatchObject({
+            state: 'arrived',
+            draftFolder: '_draft/Akira pack',
+            progress: 1,
+        });
+        expect(
+            draftSettingsOf(ctx.db, ctx.library.id).get('_draft/Akira pack')
+                ?.sources,
+        ).toBe('bedetheque:123');
+        const draft = (await ctx.files.drafts(ctx.library.id)).find(
+            (d) => d.folder === '_draft/Akira pack',
+        );
+        expect(draft?.autoFill).toBe(true);
+
+        downloads.filled(ctx.library.id, '_draft/Akira pack');
+        expect(
+            (await ctx.files.drafts(ctx.library.id)).find(
+                (d) => d.folder === '_draft/Akira pack',
+            )?.autoFill,
+        ).toBe(false);
+
+        // Brouillon publié (ou supprimé) : plus rien à suivre.
+        await unlink(ctx.file('_draft/Akira pack/Akira T01.cbz'));
+        expect((await downloads.list()).downloads).toHaveLength(1);
+        await unlink(ctx.file('_draft/Akira pack/Akira T02.cbz'));
+        expect((await downloads.list()).downloads).toHaveLength(0);
+    });
+
+    it('pauses, resumes, forgets or removes a torrent with its files', async () => {
+        const { downloads, transmission } = service([
+            release('g1', 'Gantz T03'),
+            release('g2', 'Gantz T04'),
+        ]);
+        await downloads.search('Gantz');
+        await downloads.send('g1', [], null);
+        const sent = await downloads.send('g2', [], null);
+        const [second, first] = sent.downloads;
+        expect((await downloads.pause(first!.id)).downloads[1]!.state).toBe(
+            'paused',
+        );
+        expect((await downloads.resume(first!.id)).downloads[1]!.state).toBe(
+            'downloading',
+        );
+        await downloads.remove(first!.id, false);
+        expect(transmission.removed).toEqual([]);
+        const after = await downloads.remove(second!.id, true);
+        expect(transmission.removed).toEqual([{ hash: 'hash2', files: true }]);
+        expect(after.downloads).toEqual([]);
+        expect(transmission.torrents.has('hash1')).toBe(true);
+    });
+
+    it('shows a torrent removed from Transmission as missing', async () => {
+        const { downloads, transmission } = service([
+            release('g1', 'Gantz T03'),
+        ]);
+        await downloads.search('Gantz');
+        await downloads.send('g1', [], null);
+        transmission.torrents.clear();
+        expect((await downloads.list()).downloads[0]!.state).toBe('missing');
+    });
+});
+
+describe('routes', () => {
+    const api = (downloads?: Downloads) =>
+        createApi({
+            db: ctx.db,
+            logger: silent,
+            version: '1.0.0',
+            scanner: ctx.scanner,
+            pages: ctx.pages,
+            coversPath: ctx.coversPath,
+            files: ctx.files,
+            covers: ctx.covers,
+            wikipedia: ctx.wikipedia,
+            auth: authDeps(),
+            downloads,
+        });
+
+    it('is for the admin only, and absent without configuration', async () => {
+        const admin = sessionCookie(ctx.db, 'admin');
+        const reader = sessionCookie(ctx.db, 'reader');
+        const { downloads } = service([release('g1', 'Gantz T03 FRENCH')]);
+        const configured = api(downloads);
+        expect(
+            (
+                await configured.request('/downloads/search?q=Gantz', {
+                    headers: { Cookie: reader },
+                })
+            ).status,
+        ).toBe(403);
+        const search = await configured.request('/downloads/search?q=Gantz', {
+            headers: { Cookie: admin },
+        });
+        expect(await search.json()).toEqual([
+            expect.objectContaining({ guid: 'g1', french: true }),
+        ]);
+        const sent = await configured.request('/downloads', {
+            method: 'POST',
+            headers: { Cookie: admin, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                guid: 'g1',
+                sources: [{ site: 'manga-news', id: 'Gantz' }],
+            }),
+        });
+        expect(sent.status).toBe(200);
+        expect(
+            await (
+                await configured.request('/downloads/space', {
+                    headers: { Cookie: admin },
+                })
+            ).json(),
+        ).toEqual({ free: 5_000_000 });
+        expect(
+            await (
+                await configured.request('/me', { headers: { Cookie: admin } })
+            ).json(),
+        ).toMatchObject({ canDownload: true });
+
+        const absent = api();
+        expect(
+            await (
+                await absent.request('/downloads', {
+                    headers: { Cookie: admin },
+                })
+            ).json(),
+        ).toEqual({ enabled: false, error: null, downloads: [] });
+        expect(
+            (
+                await absent.request('/downloads/search?q=Gantz', {
+                    headers: { Cookie: admin },
+                })
+            ).status,
+        ).toBe(400);
+        expect(
+            await (
+                await absent.request('/me', { headers: { Cookie: admin } })
+            ).json(),
+        ).toMatchObject({ canDownload: false });
+    });
+});

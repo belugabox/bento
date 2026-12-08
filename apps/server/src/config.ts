@@ -61,6 +61,18 @@ const schema = z.object({
     // signale les nouvelles versions sans pouvoir s'installer.
     UPDATER_URL: z.string().url().optional(),
     UPDATER_TOKEN: z.string().min(1).optional(),
+    // « Trouver des mangas » : recherche dans Prowlarr, envoi à Transmission
+    // (beluga-box rapatrie ensuite les torrents de son type dans `_draft`).
+    // Sans ces deux services, la page n'existe pas.
+    PROWLARR_URL: z.string().url().optional(),
+    PROWLARR_API_KEY: z.string().min(1).optional(),
+    TRANSMISSION_URL: z.string().url().optional(),
+    TRANSMISSION_USER: z.string().optional(),
+    TRANSMISSION_PASSWORD: z.string().optional(),
+    // Dossier de téléchargement sur la seedbox (sinon celui de Transmission).
+    TRANSMISSION_DOWNLOAD_DIR: z.string().min(1).optional(),
+    // Catégorie beluga-box des torrents envoyés (étiquette « type:manga »).
+    TRANSMISSION_TYPE: z.string().min(1).default('manga'),
 });
 
 export type Config = z.infer<typeof schema> & {

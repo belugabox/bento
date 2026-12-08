@@ -33,6 +33,7 @@ const ADMIN: CurrentUser = {
     maxAge: null,
     preview: null,
     canInvite: false,
+    canDownload: false,
 };
 
 const show = (path: string) =>

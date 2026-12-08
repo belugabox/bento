@@ -104,6 +104,11 @@ const SeriesManagementPage = lazy(() =>
 const AccountPage = lazy(() =>
     import('@/pages/AccountPage').then((m) => ({ default: m.AccountPage })),
 );
+const FindMangaPage = lazy(() =>
+    import('@/pages/FindMangaPage').then((m) => ({
+        default: m.FindMangaPage,
+    })),
+);
 const UsersPage = lazy(() =>
     import('@/pages/UsersPage').then((m) => ({ default: m.UsersPage })),
 );
@@ -274,6 +279,14 @@ const AppRoutes = () => (
                     element={
                         <AdminOnly>
                             <SettingsPage />
+                        </AdminOnly>
+                    }
+                />
+                <Route
+                    path="find"
+                    element={
+                        <AdminOnly>
+                            <FindMangaPage />
                         </AdminOnly>
                     }
                 />

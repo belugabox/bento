@@ -14,6 +14,7 @@ import {
     IconChartBar,
     IconChartLine,
     IconChevronRight,
+    IconCloudDownload,
     IconDownload,
     IconEye,
     IconInbox,
@@ -108,6 +109,7 @@ const downloadsLabel = (count: number, bytes: number) =>
 
 /** Admin : séries à classer et brouillons en attente, sur les liens. */
 const AdminLinks = () => {
+    const user = useCurrentUser();
     const toClassify = useQuery(fetchToClassifyCount, []);
     const drafts = useQuery(fetchPendingDrafts, []);
     const accounts = useQuery(fetchPendingUsers, []);
@@ -132,6 +134,14 @@ const AdminLinks = () => {
                 label="Brouillons"
                 side={pill(drafts.data?.series)}
             />
+            {user.canDownload && (
+                <PageLink
+                    to="/find"
+                    icon={<IconCloudDownload size={18} />}
+                    label="Trouver des mangas"
+                    description="Prowlarr, Transmission"
+                />
+            )}
             <PageLink
                 to="/stats"
                 icon={<IconChartBar size={18} />}

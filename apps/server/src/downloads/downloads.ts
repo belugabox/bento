@@ -1,0 +1,556 @@
+import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { stat } from 'node:fs/promises';
+
+import type { Db } from '../db';
+import { downloads, libraries, series, volumes } from '../db/schema';
+import { draftSettingsOf, saveDraftSettings } from '../library/draftSettings';
+import { DRAFT_FOLDER, draftGroupOf, resolveInLibrary } from '../library/paths';
+import { seriesNameKey } from '../metadata/seriesNames';
+import {
+    type SourceLink,
+    parseSources,
+    sourcesText,
+} from '../metadata/sourceLink';
+import { badRequest, notFound } from '../tools/errors';
+import type { Logger } from '../tools/logger';
+import type { Prowlarr, Release } from './prowlarr';
+import { parseRelease, volumesLabel } from './releaseNames';
+import {
+    TORRENT_STATUS,
+    type Transmission,
+    type TransmissionTorrent,
+} from './transmission';
+
+// Résultats gardés pour l'envoi : le client ne reçoit pas les liens de
+// téléchargement (ils contiennent la clé de Prowlarr), seulement le guid.
+const RESULTS_KEPT_MS = 60 * 60_000;
+const MAX_RESULTS_KEPT = 500;
+const WATCH_INTERVAL_MS = 60_000;
+/** Étiquette des torrents envoyés par Bento. */
+export const BENTO_LABEL = 'bento';
+const ARCHIVE = /\.(cbz|cbr|pdf)$/i;
+
+export type DownloadsOptions = {
+    /** Catégorie beluga-box : étiquette `type:<type>`, rapatriée dans `_draft`. */
+    type: string;
+    /** Dossier de téléchargement de la seedbox (sinon celui de Transmission). */
+    downloadDir?: string;
+};
+
+/** État d'un torrent envoyé, du point de vue de Bento. */
+export type DownloadState =
+    | 'queued'
+    | 'checking'
+    | 'downloading'
+    | 'paused'
+    | 'downloaded'
+    | 'arrived'
+    | 'error'
+    | 'missing';
+
+type Row = typeof downloads.$inferSelect;
+type TorrentFile = { name: string; size: number };
+
+const stateOf = (torrent: TransmissionTorrent | undefined): DownloadState => {
+    if (!torrent) return 'missing';
+    if (torrent.error) return 'error';
+    if (torrent.percentDone >= 1) return 'downloaded';
+    switch (torrent.status) {
+        case TORRENT_STATUS.stopped:
+            return 'paused';
+        case TORRENT_STATUS.checkWait:
+        case TORRENT_STATUS.check:
+            return 'checking';
+        case TORRENT_STATUS.downloadWait:
+            return 'queued';
+        default:
+            return 'downloading';
+    }
+};
+
+// Une étiquette Transmission ne peut pas contenir de virgule.
+const label = (text: string) => text.replace(/,/g, ' ').trim();
+
+/**
+ * Brouillons venus d'un téléchargement avec des fiches choisies, pas encore
+ * remplis : l'éditeur les remplit à leur ouverture.
+ */
+export const autoFillFolders = (db: Db, libraryId: number) =>
+    new Set(
+        db
+            .select({ folder: downloads.draftFolder })
+            .from(downloads)
+            .where(
+                and(
+                    eq(downloads.libraryId, libraryId),
+                    isNotNull(downloads.arrivedAt),
+                    isNull(downloads.filledAt),
+                    isNotNull(downloads.sources),
+                ),
+            )
+            .all()
+            .map((row) => row.folder!),
+    );
+
+/**
+ * « Trouver des mangas » : recherche dans Prowlarr, envoi à Transmission,
+ * puis suivi jusqu'au brouillon. beluga-box rapatrie les torrents terminés
+ * de sa catégorie (`type:manga`) dans `_draft` ; Bento ne fait que les y
+ * attendre.
+ */
+export class Downloads {
+    private results = new Map<string, { release: Release; at: number }>();
+    private timer?: NodeJS.Timeout;
+    private watching = false;
+
+    constructor(
+        private readonly db: Db,
+        private readonly prowlarr: Prowlarr,
+        private readonly transmission: Transmission,
+        private readonly options: DownloadsOptions,
+        private readonly logger: Logger,
+    ) {}
+
+    /** Bibliothèque qui reçoit les téléchargements : la première de mangas. */
+    private library = () => {
+        const library = this.db
+            .select()
+            .from(libraries)
+            .where(eq(libraries.type, 'manga'))
+            .orderBy(asc(libraries.id))
+            .get();
+        if (!library) throw badRequest('Aucune bibliothèque de mangas');
+        return library;
+    };
+
+    private remember = (releases: Release[]) => {
+        const now = Date.now();
+        for (const [guid, kept] of this.results) {
+            if (now - kept.at > RESULTS_KEPT_MS) this.results.delete(guid);
+        }
+        for (const release of releases) {
+            this.results.delete(release.guid);
+            this.results.set(release.guid, { release, at: now });
+        }
+        while (this.results.size > MAX_RESULTS_KEPT) {
+            this.results.delete(this.results.keys().next().value!);
+        }
+    };
+
+    /** Séries de la bibliothèque par nom, avec les numéros de leurs tomes. */
+    private librarySeries = (libraryId: number) => {
+        const rows = this.db
+            .select({
+                id: series.id,
+                name: series.name,
+                number: volumes.number,
+                kind: volumes.kind,
+            })
+            .from(series)
+            .leftJoin(volumes, eq(volumes.seriesId, series.id))
+            .where(eq(series.libraryId, libraryId))
+            .all();
+        const byKey = new Map<
+            string,
+            { id: number; name: string; numbers: Set<number> }
+        >();
+        for (const row of rows) {
+            const key = seriesNameKey(row.name);
+            const entry = byKey.get(key) ?? {
+                id: row.id,
+                name: row.name,
+                numbers: new Set<number>(),
+            };
+            if (
+                row.kind === 'volume' &&
+                row.number &&
+                /^\d+$/.test(row.number)
+            ) {
+                entry.numbers.add(Number(row.number));
+            }
+            byKey.set(key, entry);
+        }
+        return byKey;
+    };
+
+    /** Résultats de Prowlarr, avec ce que Bento en sait. */
+    search = async (query: string) => {
+        const text = query.trim();
+        if (text.length < 2) throw badRequest('Recherche trop courte');
+        const releases = await this.prowlarr.search(text);
+        this.remember(releases);
+        const library = this.library();
+        const known = this.librarySeries(library.id);
+        // Déjà dans Transmission (envoyé par Bento ou beluga-box) : par
+        // empreinte, ou par l'étiquette `tracker:<guid>` de beluga-box.
+        const inTransmission = await this.transmission.labels().then(
+            (torrents) => ({
+                hashes: new Set(torrents.map((t) => t.hash)),
+                guids: new Set(
+                    torrents.flatMap((t) =>
+                        t.labels
+                            .filter((l) => l.startsWith('tracker:'))
+                            .map((l) => l.slice('tracker:'.length)),
+                    ),
+                ),
+            }),
+            (error: Error) => {
+                this.logger.warn(`Transmission : ${error.message}`);
+                return { hashes: new Set<string>(), guids: new Set<string>() };
+            },
+        );
+        const sent = this.db
+            .select({ guid: downloads.guid, hash: downloads.hash })
+            .from(downloads)
+            .all();
+        const sentGuids = new Set(sent.map((row) => row.guid));
+        const sentHashes = new Set(sent.map((row) => row.hash));
+        return releases.map((release) => {
+            const info = parseRelease(release.title);
+            const match = info.series
+                ? known.get(seriesNameKey(info.series))
+                : undefined;
+            const have = match
+                ? [...match.numbers]
+                      .filter(
+                          (n) =>
+                              !info.volumes ||
+                              info.kind ||
+                              (n >= info.volumes.from && n <= info.volumes.to),
+                      )
+                      .sort((a, b) => a - b)
+                : [];
+            return {
+                guid: release.guid,
+                title: release.title,
+                size: release.size,
+                seeders: release.seeders,
+                leechers: release.leechers,
+                publishDate: release.publishDate,
+                indexer: release.indexer,
+                infoUrl: release.infoUrl,
+                series: info.series,
+                volumes: info.volumes,
+                volumesLabel: volumesLabel(info),
+                complete: info.complete,
+                french: info.french,
+                inBento: match
+                    ? {
+                          seriesId: match.id,
+                          name: match.name,
+                          // Tomes du torrent déjà là (tous, sans numéro).
+                          have: info.volumes && !info.kind ? have : [],
+                          count: match.numbers.size,
+                      }
+                    : null,
+                inTransmission:
+                    (!!release.infoHash &&
+                        inTransmission.hashes.has(release.infoHash)) ||
+                    inTransmission.guids.has(label(release.guid)),
+                sent:
+                    sentGuids.has(release.guid) ||
+                    (!!release.infoHash && sentHashes.has(release.infoHash)),
+            };
+        });
+    };
+
+    private downloadDir = async () =>
+        this.options.downloadDir ?? (await this.transmission.downloadDir());
+
+    /** Place libre sur la seedbox, dans le dossier de téléchargement. */
+    space = async () => {
+        const dir = await this.downloadDir();
+        return { free: dir ? await this.transmission.freeSpace(dir) : null };
+    };
+
+    /** Envoie un résultat de la dernière recherche à Transmission. */
+    send = async (
+        guid: string,
+        sources: SourceLink[],
+        userId: number | null,
+    ) => {
+        const release = this.results.get(guid)?.release;
+        if (!release) {
+            throw notFound('Résultat oublié : relance la recherche');
+        }
+        const library = this.library();
+        const torrent = await this.prowlarr.torrent(release);
+        const added = await this.transmission.add(
+            torrent,
+            this.options.downloadDir,
+        );
+        // Étiquettes de beluga-box (rapatriement, recherche) et de Bento.
+        // Un torrent déjà présent garde les siennes, et sa catégorie.
+        const existing = added.duplicate
+            ? ((await this.transmission.get([added.hash]))[0]?.labels ?? [])
+            : [];
+        const labels = [
+            ...existing,
+            ...(existing.some((l) => l.startsWith('tracker:'))
+                ? []
+                : [`tracker:${label(release.guid)}`]),
+            ...(existing.some((l) => l.startsWith('type:'))
+                ? []
+                : [`type:${label(this.options.type)}`]),
+            ...(existing.some((l) => l.startsWith('indexer:'))
+                ? []
+                : [`indexer:${label(release.indexer)}`]),
+            BENTO_LABEL,
+        ];
+        await this.transmission.setLabels(added.hash, [...new Set(labels)]);
+        const values = {
+            hash: added.hash,
+            guid: release.guid,
+            name: release.title,
+            indexer: release.indexer,
+            size: release.size,
+            libraryId: library.id,
+            sources: sourcesText(sources),
+            addedBy: userId,
+            addedAt: new Date(),
+        };
+        this.db
+            .insert(downloads)
+            .values(values)
+            .onConflictDoUpdate({
+                target: downloads.hash,
+                set: { sources: values.sources },
+            })
+            .run();
+        this.logger.info(`Torrent envoyé à Transmission : ${release.title}`);
+        return this.list();
+    };
+
+    private row = (id: number) => {
+        const row = this.db
+            .select()
+            .from(downloads)
+            .where(eq(downloads.id, id))
+            .get();
+        if (!row) throw notFound('Téléchargement introuvable');
+        return row;
+    };
+
+    /** Fichiers d'archive du torrent, et leur chemin dans `_draft`. */
+    private archives = (row: Row) =>
+        (row.files ?? [])
+            .filter((file) => ARCHIVE.test(file.name))
+            .map((file) => ({
+                ...file,
+                relative: `${DRAFT_FOLDER}/${file.name.replace(/\\/g, '/')}`,
+            }));
+
+    /** Taille du fichier rapatrié (null : absent). */
+    private sizeOf = async (libraryPath: string, relative: string) => {
+        try {
+            return (await stat(resolveInLibrary(libraryPath, relative))).size;
+        } catch {
+            return null;
+        }
+    };
+
+    /**
+     * Tous les fichiers sont arrivés complets dans `_draft` (le
+     * rapatriement écrit en cours de route) : le brouillon est là.
+     */
+    private arrived = async (libraryPath: string, row: Row) => {
+        const archives = this.archives(row);
+        if (archives.length === 0) return false;
+        for (const file of archives) {
+            if ((await this.sizeOf(libraryPath, file.relative)) !== file.size) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    /** Plus aucun fichier du torrent dans `_draft` : publié ou supprimé. */
+    private gone = async (libraryPath: string, row: Row) => {
+        for (const file of this.archives(row)) {
+            const twin = file.relative.replace(/\.(cbr|pdf)$/i, '.cbz');
+            if (
+                (await this.sizeOf(libraryPath, file.relative)) !== null ||
+                (await this.sizeOf(libraryPath, twin)) !== null
+            ) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    /**
+     * Met à jour les lignes d'après Transmission et `_draft` : fichiers du
+     * torrent, arrivée du brouillon (avec ses fiches), départ.
+     */
+    private reconcile = async (
+        rows: Row[],
+        torrents: TransmissionTorrent[],
+    ) => {
+        const byHash = new Map(torrents.map((t) => [t.hashString, t]));
+        const paths = new Map(
+            this.db
+                .select({ id: libraries.id, path: libraries.path })
+                .from(libraries)
+                .all()
+                .map((l) => [l.id, l.path]),
+        );
+        const kept: Row[] = [];
+        for (let row of rows) {
+            const libraryPath = paths.get(row.libraryId);
+            const torrent = byHash.get(row.hash);
+            if (!row.files && torrent && torrent.files.length > 0) {
+                const files: TorrentFile[] = torrent.files.map((f) => ({
+                    name: f.name,
+                    size: f.length,
+                }));
+                this.db
+                    .update(downloads)
+                    .set({ files })
+                    .where(eq(downloads.id, row.id))
+                    .run();
+                row = { ...row, files };
+            }
+            if (!libraryPath) {
+                kept.push(row);
+                continue;
+            }
+            if (!row.arrivedAt && (await this.arrived(libraryPath, row))) {
+                const first = this.archives(row)[0]!;
+                const draftFolder = draftGroupOf(first.relative);
+                if (row.sources) {
+                    const current = draftSettingsOf(this.db, row.libraryId).get(
+                        draftFolder,
+                    )?.sources;
+                    saveDraftSettings(this.db, row.libraryId, draftFolder, {
+                        // Celles déjà choisies dans le brouillon l'emportent.
+                        sources: sourcesText([
+                            ...parseSources(row.sources),
+                            ...parseSources(current),
+                        ]),
+                    });
+                }
+                const arrivedAt = new Date();
+                this.db
+                    .update(downloads)
+                    .set({ arrivedAt, draftFolder })
+                    .where(eq(downloads.id, row.id))
+                    .run();
+                this.logger.info(`Brouillon arrivé : ${draftFolder}`);
+                row = { ...row, arrivedAt, draftFolder };
+            } else if (row.arrivedAt && (await this.gone(libraryPath, row))) {
+                this.db.delete(downloads).where(eq(downloads.id, row.id)).run();
+                continue;
+            }
+            kept.push(row);
+        }
+        return kept;
+    };
+
+    /** Torrents envoyés, avec leur avancement dans Transmission. */
+    list = async () => {
+        const rows = this.db
+            .select()
+            .from(downloads)
+            .orderBy(asc(downloads.addedAt))
+            .all();
+        let torrents: TransmissionTorrent[] = [];
+        let error: string | null = null;
+        try {
+            torrents = await this.transmission.get(rows.map((r) => r.hash));
+        } catch (e) {
+            error = (e as Error).message;
+        }
+        const kept = await this.reconcile(rows, error ? [] : torrents);
+        const byHash = new Map(torrents.map((t) => [t.hashString, t]));
+        return {
+            error,
+            downloads: kept.reverse().map((row) => {
+                const torrent = byHash.get(row.hash);
+                const state: DownloadState = row.arrivedAt
+                    ? 'arrived'
+                    : error
+                      ? 'missing'
+                      : stateOf(torrent);
+                return {
+                    id: row.id,
+                    name: row.name,
+                    indexer: row.indexer,
+                    size: torrent?.sizeWhenDone || row.size,
+                    addedAt: row.addedAt.getTime(),
+                    sources: parseSources(row.sources),
+                    libraryId: row.libraryId,
+                    state,
+                    progress: row.arrivedAt ? 1 : (torrent?.percentDone ?? 0),
+                    bytesPerSecond: torrent?.rateDownload ?? 0,
+                    etaSeconds:
+                        torrent && torrent.eta >= 0 ? torrent.eta : null,
+                    error: torrent?.error ? torrent.errorString : null,
+                    arrivedAt: row.arrivedAt?.getTime() ?? null,
+                    draftFolder: row.draftFolder,
+                };
+            }),
+        };
+    };
+
+    pause = async (id: number) => {
+        await this.transmission.stop(this.row(id).hash);
+        return this.list();
+    };
+
+    resume = async (id: number) => {
+        await this.transmission.start(this.row(id).hash);
+        return this.list();
+    };
+
+    /**
+     * Retire de la liste ; avec `torrent`, supprime aussi le torrent et ses
+     * fichiers de la seedbox (le brouillon déjà rapatrié reste).
+     */
+    remove = async (id: number, torrent: boolean) => {
+        const row = this.row(id);
+        if (torrent) await this.transmission.remove(row.hash, true);
+        this.db.delete(downloads).where(eq(downloads.id, id)).run();
+        return this.list();
+    };
+
+    /** Le brouillon a été rempli dans l'éditeur : plus de remplissage. */
+    filled = (libraryId: number, folder: string) => {
+        this.db
+            .update(downloads)
+            .set({ filledAt: new Date() })
+            .where(
+                and(
+                    eq(downloads.libraryId, libraryId),
+                    eq(downloads.draftFolder, folder),
+                ),
+            )
+            .run();
+    };
+
+    /** Surveille l'arrivée des brouillons, toutes les minutes. */
+    start = () => {
+        this.timer = setInterval(() => void this.tick(), WATCH_INTERVAL_MS);
+        this.timer.unref();
+    };
+
+    stop = () => clearInterval(this.timer);
+
+    tick = async () => {
+        if (this.watching) return;
+        this.watching = true;
+        try {
+            const any = this.db
+                .select({ id: downloads.id })
+                .from(downloads)
+                .limit(1)
+                .get();
+            if (any) await this.list();
+        } catch (error) {
+            this.logger.warn(
+                `Suivi des téléchargements : ${(error as Error).message}`,
+            );
+        } finally {
+            this.watching = false;
+        }
+    };
+}

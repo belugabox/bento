@@ -397,6 +397,35 @@ export type MaintenanceStatus = Awaited<ReturnType<typeof fetchMaintenance>>;
 export const runMaintenance = () => json(api.maintenance.run.$post());
 export const stopMaintenance = () => json(api.maintenance.stop.$post());
 
+/**
+ * « Trouver des mangas » : recherche dans Prowlarr, envoi à Transmission,
+ * suivi des torrents envoyés.
+ */
+export const fetchDownloads = () => json(api.downloads.$get());
+export type DownloadsStatus = Awaited<ReturnType<typeof fetchDownloads>>;
+export type Download = DownloadsStatus['downloads'][number];
+export const searchReleases = (q: string) =>
+    json(api.downloads.search.$get({ query: { q } }));
+export type ReleaseResult = Awaited<ReturnType<typeof searchReleases>>[number];
+export const fetchDownloadSpace = () => json(api.downloads.space.$get());
+export const sendRelease = (guid: string, sources: SourceLink[]) =>
+    json(api.downloads.$post({ json: { guid, sources } }));
+export const pauseDownload = (downloadId: number) =>
+    json(api.downloads[':id'].pause.$post(id(downloadId)));
+export const resumeDownload = (downloadId: number) =>
+    json(api.downloads[':id'].resume.$post(id(downloadId)));
+/** Retire de la liste ; avec `torrent`, le supprime aussi de la seedbox. */
+export const deleteDownload = (downloadId: number, torrent: boolean) =>
+    json(
+        api.downloads[':id'].$delete({
+            ...id(downloadId),
+            query: { torrent: torrent ? '1' : '0' },
+        }),
+    );
+/** Brouillon téléchargé rempli dans l'éditeur : il ne l'est plus ensuite. */
+export const markDraftFilled = (libraryId: number, folder: string) =>
+    json(api.downloads.filled.$post({ json: { libraryId, folder } }));
+
 /** Mise à jour des fiches liées, la nuit : état, et « Lancer maintenant ». */
 export const fetchSheetRefresh = () => json(api.metadata.refresh.$get());
 export const runSheetRefresh = () => json(api.metadata.refresh.$post());

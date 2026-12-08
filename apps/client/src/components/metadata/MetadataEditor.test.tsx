@@ -1106,6 +1106,52 @@ describe('MetadataEditor', () => {
         );
     });
 
+    it('fills a downloaded draft from its sheets at once, then says so once saved', async () => {
+        mockServer({ 'manga-news/series': MANGA_NEWS_GANTZ });
+        const done = vi.fn().mockResolvedValue({});
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes()}
+                    status={{
+                        value: null,
+                        save: vi.fn().mockResolvedValue({}),
+                    }}
+                    classification={{
+                        formatId: null,
+                        age: null,
+                        sources: [{ site: 'manga-news', id: 'Gantz' }],
+                        save: vi.fn().mockResolvedValue({}),
+                    }}
+                    fillFromSheets={{ done }}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+
+        // Rempli sans fenêtre de comparaison ni recherche.
+        await waitFor(() =>
+            expect(
+                (
+                    screen.getByRole('textbox', {
+                        name: 'Scénario',
+                    }) as HTMLInputElement
+                ).value,
+            ).toBe('Hiroya Oku'),
+        );
+        expect(screen.queryByRole('button', { name: 'Appliquer' })).toBeNull();
+        expect(requests.filter(([, url]) => url.includes('/search'))).toEqual(
+            [],
+        );
+        expect(done).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: /Enregistrer/ }));
+        await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    });
+
     it('saves, then goes to the next series to classify', async () => {
         mockServer();
         const go = vi.fn();
