@@ -188,6 +188,15 @@ describe('search', () => {
         });
     });
 
+    it('remembers the last searches with text, the latest first', async () => {
+        const { downloads } = service([]);
+        await downloads.search('Gantz');
+        await downloads.search('  ');
+        await downloads.search('Akira');
+        await downloads.search('gantz');
+        expect(downloads.recent()).toEqual(['gantz', 'Akira']);
+    });
+
     it('searches without text: the latest releases', async () => {
         prowlarrQueries = [];
         const { downloads } = service([release('g1', 'Gantz T02 FRENCH')]);

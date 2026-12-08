@@ -428,11 +428,12 @@ export type ProwlarrIndexer = Awaited<ReturnType<typeof fetchIndexers>>[number];
 export const fetchReleaseFiles = (guid: string) =>
     json(api.downloads.files.$get({ query: { guid } }));
 /** Séries de Bento à qui il manque des tomes (comme la page Séries). */
-export const fetchSeriesToComplete = () =>
-    json(api.downloads.missing.$get());
+export const fetchSeriesToComplete = () => json(api.downloads.missing.$get());
 export type SeriesToComplete = Awaited<
     ReturnType<typeof fetchSeriesToComplete>
 >[number];
+/** Dernières recherches avec du texte, la plus récente d'abord. */
+export const fetchRecentSearches = () => json(api.downloads.recent.$get());
 /** Séries masquées dans les dernières sorties. */
 export const fetchHiddenSeries = () => json(api.downloads.hidden.$get());
 export type HiddenSeries = Awaited<

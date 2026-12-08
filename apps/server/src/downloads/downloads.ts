@@ -74,6 +74,9 @@ export const DEFAULT_FIND_OPTIONS: FindOptions = {
 
 const OPTIONS_KEY = 'findOptions';
 const HIDDEN_KEY = 'findHidden';
+// Dernières recherches avec du texte, proposées dans le champ.
+const RECENT_KEY = 'findRecent';
+const MAX_RECENT = 15;
 // Plage de tomes lue dans un nom : au-delà, une année ou un numéro étrange.
 const MAX_RANGE = 500;
 
@@ -430,6 +433,7 @@ export class Downloads {
         const text = query.trim();
         const releases = await this.searchIndexers(text, categories);
         this.remember(releases);
+        if (text) this.rememberSearch(text);
         const library = this.library();
         const known = this.librarySeries(library.id);
         const missingOf = this.missingBySeries();
@@ -568,6 +572,37 @@ export class Downloads {
     };
 
     /** Séries masquées dans les dernières sorties. */
+    /** Dernières recherches avec du texte, la plus récente d'abord. */
+    recent = (): string[] => {
+        const row = this.db
+            .select()
+            .from(settingsTable)
+            .where(eq(settingsTable.key, RECENT_KEY))
+            .get();
+        return Array.isArray(row?.value)
+            ? (row.value as unknown[]).filter(
+                  (text): text is string => typeof text === 'string',
+              )
+            : [];
+    };
+
+    private rememberSearch = (text: string) => {
+        const list = [
+            text,
+            ...this.recent().filter(
+                (other) => other.toLowerCase() !== text.toLowerCase(),
+            ),
+        ].slice(0, MAX_RECENT);
+        this.db
+            .insert(settingsTable)
+            .values({ key: RECENT_KEY, value: list })
+            .onConflictDoUpdate({
+                target: settingsTable.key,
+                set: { value: list },
+            })
+            .run();
+    };
+
     hidden = (): HiddenSeries[] => {
         const row = this.db
             .select()

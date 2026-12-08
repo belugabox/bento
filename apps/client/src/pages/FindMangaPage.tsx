@@ -3,6 +3,7 @@ import {
     ActionIcon,
     Alert,
     Anchor,
+    Autocomplete,
     Badge,
     Box,
     Button,
@@ -71,6 +72,7 @@ import {
     isReleaseSort,
     sortReleases,
 } from '@/components/downloads/releaseSort';
+import { cachedSearch } from '@/components/downloads/searchCache';
 import {
     ORIGINAL_FIND_OPTIONS,
     sameOptions,
@@ -94,11 +96,11 @@ import {
     fetchDownloads,
     fetchFindOptions,
     fetchHiddenSeries,
+    fetchRecentSearches,
     fetchSeriesToComplete,
     notifyDraftsChanged,
     saveFindOptions,
     saveHiddenSeries,
-    searchReleases,
     sendRelease,
     seriesCoverUrl,
 } from '@/services/api';
@@ -846,8 +848,11 @@ const SearchForm = ({
     onMine,
     changed,
     onOptions,
+    recent,
 }: {
     query: string;
+    /** Dernières recherches, proposées dans le champ. */
+    recent: string[];
     /** Tome cherché (« 12 »), ou vide. */
     volume: string;
     sort: ReleaseSort;
@@ -875,11 +880,15 @@ const SearchForm = ({
         >
             <Stack gap="xs">
                 <Group gap="xs" align="end">
-                    <TextInput
+                    <Autocomplete
                         label="Manga"
                         placeholder="Nom de la série, tome… (vide : dernières sorties)"
                         value={text}
-                        onChange={(event) => setText(event.currentTarget.value)}
+                        onChange={setText}
+                        // Une dernière recherche choisie est relancée.
+                        data={recent}
+                        onOptionSubmit={(value) => onSearch(value, tome.trim())}
+                        limit={8}
                         style={{ flex: 1, minWidth: 200 }}
                         autoFocus={!query}
                     />
@@ -1009,7 +1018,7 @@ export const FindMangaPage = () => {
     const results = useQuery(
         () =>
             query !== null && options
-                ? searchReleases(query, options.categories)
+                ? cachedSearch(query, options.categories)
                 : Promise.resolve(null),
         // Les options ne relancent que les choix envoyés à Prowlarr.
         [query, options && JSON.stringify(options.categories)],
@@ -1059,14 +1068,19 @@ export const FindMangaPage = () => {
     const [picking, setPicking] = useState<Picking | null>(null);
     const arrived = useRef<Set<number> | null>(null);
 
-    const update = (changes: Record<string, string | null>) => {
+    // Tri, filtres, onglet : l'entrée de l'historique remplacée ; une
+    // nouvelle recherche en crée une (`push`), pour y revenir par
+    // « Précédent ».
+    const update = (changes: Record<string, string | null>, push = false) => {
         const next = new URLSearchParams(params);
         for (const [key, value] of Object.entries(changes)) {
             if (value !== null) next.set(key, value);
             else next.delete(key);
         }
-        setParams(next, { replace: true });
+        setParams(next, { replace: !push });
     };
+    // Dernières recherches, relues après chacune.
+    const recent = useQuery(fetchRecentSearches, [results.data]);
 
     useEffect(() => {
         if (status.data) setDownloads(status.data.downloads);
@@ -1196,12 +1210,16 @@ export const FindMangaPage = () => {
                             volume={volumeParam}
                             onSearch={(text, tome) =>
                                 // Une nouvelle recherche quitte « Compléter ».
-                                update({
-                                    q: text,
-                                    tome: tome || null,
-                                    complete: null,
-                                })
+                                update(
+                                    {
+                                        q: text,
+                                        tome: tome || null,
+                                        complete: null,
+                                    },
+                                    true,
+                                )
                             }
+                            recent={recent.data ?? []}
                             onSort={(value) =>
                                 update({
                                     sort: value !== 'seeders' ? value : null,
@@ -1294,20 +1312,26 @@ export const FindMangaPage = () => {
                                         }
                                         query={query ?? ''}
                                         onSearch={(text) => {
-                                            update({
-                                                q: text,
-                                                tome: null,
-                                                complete: null,
-                                            });
+                                            update(
+                                                {
+                                                    q: text,
+                                                    tome: null,
+                                                    complete: null,
+                                                },
+                                                true,
+                                            );
                                             window.scrollTo({ top: 0 });
                                         }}
                                         fillsFirst={!query}
                                         onComplete={(seriesId, series) => {
-                                            update({
-                                                q: searchText(series),
-                                                tome: null,
-                                                complete: String(seriesId),
-                                            });
+                                            update(
+                                                {
+                                                    q: searchText(series),
+                                                    tome: null,
+                                                    complete: String(seriesId),
+                                                },
+                                                true,
+                                            );
                                             window.scrollTo({ top: 0 });
                                         }}
                                         onDownload={send}
@@ -1320,12 +1344,15 @@ export const FindMangaPage = () => {
                 <Tabs.Panel value="missing">
                     <ToCompleteList
                         onSearch={(series) => {
-                            update({
-                                tab: null,
-                                q: searchText(series.name),
-                                tome: null,
-                                complete: String(series.seriesId),
-                            });
+                            update(
+                                {
+                                    tab: null,
+                                    q: searchText(series.name),
+                                    tome: null,
+                                    complete: String(series.seriesId),
+                                },
+                                true,
+                            );
                             window.scrollTo({ top: 0 });
                         }}
                     />

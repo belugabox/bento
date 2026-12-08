@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearFoundSheets } from '@/components/downloads/foundSheets';
+import { clearSearchCache } from '@/components/downloads/searchCache';
 import { ORIGINAL_FIND_OPTIONS } from '@/components/downloads/searchOptions';
 import { clearSheetDetails } from '@/components/downloads/sheetDetails';
 import type { Download, ReleaseResult } from '@/services/api';
@@ -68,6 +69,7 @@ const mockServer = (given: Record<string, unknown>) => {
         'GET /downloads/options':
             given['GET /downloads/options'] ?? ORIGINAL_FIND_OPTIONS,
         'GET /downloads/hidden': given['GET /downloads/hidden'] ?? [],
+        'GET /downloads/recent': given['GET /downloads/recent'] ?? [],
         'GET /downloads/seedbox': given['GET /downloads/seedbox'] ?? {
             free: null,
             torrents: [],
@@ -106,6 +108,7 @@ afterEach(() => {
     vi.restoreAllMocks();
     clearFoundSheets();
     clearSheetDetails();
+    clearSearchCache();
 });
 
 describe('FindMangaPage', () => {
@@ -418,6 +421,31 @@ describe('FindMangaPage', () => {
         expect(
             requests.filter(([, url]) => url.includes('manga-news/series')),
         ).toHaveLength(2);
+    });
+
+    it('suggests the last searches, and shows a recent one again at once', async () => {
+        mockServer({
+            'GET /downloads/search': [release('A')],
+            'GET /downloads/recent': ['Akira', 'Gantz'],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        const searches = () =>
+            requests.filter(([, url]) => url.includes('/downloads/search'));
+        const view = show('/find?q=Gantz');
+        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
+        const field = screen.getByRole('textbox', { name: 'Manga' });
+        fireEvent.change(field, { target: { value: '' } });
+        fireEvent.click(field);
+        fireEvent.click(await screen.findByRole('option', { name: 'Akira' }));
+        await vi.waitFor(() =>
+            expect(searches().at(-1)?.[1]).toMatch(/q=Akira/),
+        );
+        // Gantz cherché il y a moins de 5 minutes : pas redemandé.
+        view.unmount();
+        const before = searches().length;
+        show('/find?q=Gantz');
+        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
+        expect(searches()).toHaveLength(before);
     });
 
     it('searches with an empty field: the latest releases', async () => {
