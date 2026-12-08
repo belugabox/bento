@@ -106,6 +106,9 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
                     c.json(await service().files(c.req.valid('query').guid)),
             )
             .get('/hidden', requireAdmin, (c) => c.json(service().hidden()))
+            .get('/missing', requireAdmin, (c) =>
+                c.json(service().toComplete()),
+            )
             .put(
                 '/hidden',
                 requireAdmin,

@@ -131,6 +131,7 @@ describe('FindMangaPage', () => {
                         have: [1, 2],
                         adds: [],
                         missing: [],
+                        fills: [],
                         count: 2,
                         coverUpdatedAt: null,
                         coverVolumeId: null,
@@ -159,6 +160,7 @@ describe('FindMangaPage', () => {
             have: [],
             adds: [],
             missing: [],
+            fills: [],
             count: 37,
             coverUpdatedAt: '2026-12-01',
             coverVolumeId: null,
@@ -589,6 +591,124 @@ describe('FindMangaPage', () => {
         ).toBe('3');
     });
 
+    it('completes a series: missing volumes, best combination, all sent', async () => {
+        const inBento = (fills: number[]) => ({
+            seriesId: 3,
+            name: 'Gantz',
+            have: [],
+            adds: fills,
+            missing: [12, 15, 37],
+            fills,
+            count: 34,
+            coverUpdatedAt: null,
+            coverVolumeId: null,
+            coverVolumeVersion: null,
+        });
+        mockServer({
+            'GET /downloads/missing': [
+                {
+                    seriesId: 3,
+                    name: 'Gantz',
+                    missing: [12, 15, 37],
+                    published: 37,
+                    count: 34,
+                    status: 'ended',
+                    coverUpdatedAt: null,
+                    coverVolumeId: null,
+                    coverVolumeVersion: null,
+                },
+            ],
+            'GET /downloads/search': [
+                release('pack', {
+                    title: 'Gantz T01-T36',
+                    size: 36 * GB,
+                    french: true,
+                    inBento: inBento([12, 15]),
+                }),
+                release('T12', {
+                    title: 'Gantz T12',
+                    french: true,
+                    inBento: inBento([12]),
+                }),
+                release('T15', {
+                    title: 'Gantz T15',
+                    french: true,
+                    inBento: inBento([15]),
+                }),
+                release('other', { title: 'Gantz T02', inBento: inBento([]) }),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'POST /downloads': { error: null, downloads: [] },
+        });
+        show('/find?tab=missing');
+        expect(
+            await screen.findByText(
+                'Manque : 12, 15, 37 (3 tomes) · 34 tomes dans Bento · 37 parus',
+            ),
+        ).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'Chercher les tomes manquants de Gantz',
+            }),
+        );
+        // Les torrents qui comblent, et la combinaison la moins lourde.
+        expect(await screen.findByText('Compléter Gantz')).toBeTruthy();
+        expect(screen.getByText('3 résultats · 1 série')).toBeTruthy();
+        expect(
+            requests.find(([, url]) => url.includes('/downloads/search'))?.[1],
+        ).toMatch(/q=Gantz/);
+        expect(
+            screen.getByText('Introuvables dans ces résultats : 37'),
+        ).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', { name: /^Tout télécharger \(2,/ }),
+        );
+        await vi.waitFor(() =>
+            expect(
+                requests
+                    .filter(([method]) => method === 'POST')
+                    .map(([, , body]) => (body as { guid: string }).guid),
+            ).toEqual(['T12', 'T15']),
+        );
+    });
+
+    it('puts what fills a missing volume first in the latest releases', async () => {
+        const gantz = {
+            seriesId: 3,
+            name: 'Gantz',
+            have: [],
+            adds: [12],
+            missing: [12],
+            fills: [12],
+            count: 36,
+            coverUpdatedAt: null,
+            coverVolumeId: null,
+            coverVolumeVersion: null,
+        };
+        mockServer({
+            'GET /downloads/search': [
+                release('A', {
+                    title: 'Akira T01',
+                    series: 'Akira',
+                    seriesKey: 'akira',
+                    seeders: 50,
+                }),
+                release('G', {
+                    title: 'Gantz T12',
+                    seeders: 1,
+                    inBento: gantz,
+                }),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'GET /metadata/manga-news/search': [],
+        });
+        show('/find?q=&group=0');
+        expect(await screen.findByText('Comble : 12')).toBeTruthy();
+        expect(
+            screen.getAllByText(/^(Akira|Gantz) T/).map((t) => t.textContent),
+        ).toEqual(['Gantz T12', 'Akira T01']);
+    });
+
     it('shows what a torrent brings, its quality and its files', async () => {
         mockServer({
             'GET /downloads/search': [
@@ -604,6 +724,7 @@ describe('FindMangaPage', () => {
                         have: [5],
                         adds: [3, 4, 6],
                         missing: [3, 4],
+                        fills: [],
                         count: 3,
                         coverUpdatedAt: null,
                         coverVolumeId: null,
@@ -622,7 +743,7 @@ describe('FindMangaPage', () => {
         });
         show('/find?q=Gantz');
         expect(await screen.findByText(/^Apporte : 3/)).toBeTruthy();
-        expect(screen.getByText(/^Trous dans Bento : 3/)).toBeTruthy();
+        expect(screen.getByText(/^Manquants dans Bento : 3/)).toBeTruthy();
         expect(screen.getByText('Déjà dans Bento : 5')).toBeTruthy();
         expect(screen.getByText('Numérique')).toBeTruthy();
         expect(screen.getByText('4 Go (~1 Go/tome)')).toBeTruthy();
@@ -653,6 +774,7 @@ describe('FindMangaPage', () => {
                         have: [],
                         adds: [],
                         missing: [],
+                        fills: [],
                         count: 2,
                         coverUpdatedAt: null,
                         coverVolumeId: null,

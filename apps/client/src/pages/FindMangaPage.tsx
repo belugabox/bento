@@ -8,7 +8,6 @@ import {
     Button,
     Divider,
     Group,
-    Image,
     Loader,
     Paper,
     Select,
@@ -23,10 +22,10 @@ import {
     IconAdjustments,
     IconArrowDown,
     IconArrowUp,
-    IconBook,
     IconDownload,
     IconEyeOff,
     IconFileSearch,
+    IconListCheck,
     IconListDetails,
     IconListSearch,
     IconSearch,
@@ -39,6 +38,8 @@ import { SOURCE_LABELS, sourceUrl } from '@server/types';
 
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
+import { CompletionPanel } from '@/components/downloads/CompletionPanel';
+import { Cover } from '@/components/downloads/Cover';
 import { FilesModal } from '@/components/downloads/FilesModal';
 import { SearchOptionsModal } from '@/components/downloads/SearchOptionsModal';
 import { SeedboxPanel } from '@/components/downloads/SeedboxPanel';
@@ -47,6 +48,7 @@ import {
     type ChosenSheet,
     SheetPicker,
 } from '@/components/downloads/SheetPicker';
+import { ToCompleteList } from '@/components/downloads/ToCompleteList';
 import { isActive } from '@/components/downloads/downloadState';
 import {
     type FoundSheet,
@@ -92,6 +94,7 @@ import {
     fetchDownloads,
     fetchFindOptions,
     fetchHiddenSeries,
+    fetchSeriesToComplete,
     notifyDraftsChanged,
     saveFindOptions,
     saveHiddenSeries,
@@ -103,9 +106,6 @@ import { useQuery } from '@/services/useQuery';
 
 // Relevé de l'onglet « Envoyés » tant qu'un torrent avance.
 export const POLL_MS = 3000;
-
-const COVER_WIDTH = 48;
-const COVER_HEIGHT = 68;
 
 /** Fiches choisies, par série (clé de `groupKeyOf`). */
 type SheetsByKey = Record<string, ChosenSheet[]>;
@@ -230,9 +230,17 @@ const ReleaseBadges = ({
                     {tag}
                 </Badge>
             ))}
-            {inBento && inBento.adds.length > 0 && (
+            {inBento && inBento.fills.length > 0 && (
+                <Badge size={size} color="orange" variant="filled">
+                    Comble : {numbersLabel(inBento.fills)}
+                </Badge>
+            )}
+            {inBento && inBento.adds.length > inBento.fills.length && (
                 <Badge size={size} color="teal" variant="light">
-                    Apporte : {numbersLabel(inBento.adds)}
+                    Apporte :{' '}
+                    {numbersLabel(
+                        inBento.adds.filter((n) => !inBento.fills.includes(n)),
+                    )}
                 </Badge>
             )}
             {inBento && (inBento.have.length > 0 || withBento) && (
@@ -396,41 +404,6 @@ const CompactRow = ({
     </Group>
 );
 
-/** Couverture d'une série, ou une icône si elle manque ou ne charge pas. */
-const Cover = ({ src, alt }: { src?: string; alt: string }) => {
-    const [failed, setFailed] = useState<string>();
-    if (src && failed !== src) {
-        return (
-            <Image
-                src={src}
-                alt={alt}
-                w={COVER_WIDTH}
-                h={COVER_HEIGHT}
-                radius="sm"
-                fit="cover"
-                referrerPolicy="no-referrer"
-                onError={() => setFailed(src)}
-                style={{ flexShrink: 0 }}
-            />
-        );
-    }
-    return (
-        <Box
-            w={COVER_WIDTH}
-            h={COVER_HEIGHT}
-            bg="var(--mantine-color-default-hover)"
-            style={{
-                flexShrink: 0,
-                borderRadius: 'var(--mantine-radius-sm)',
-                display: 'grid',
-                placeItems: 'center',
-            }}
-        >
-            <IconBook size={20} color="var(--mantine-color-dimmed)" />
-        </Box>
-    );
-};
-
 /**
  * Une série, repliable : en-tête (couverture, nom, résumé de ses torrents)
  * et « Fiches » à côté ; ses torrents une fois ouverte.
@@ -506,6 +479,7 @@ const GroupItem = ({
     onFiles,
     onHide,
     onSearch,
+    onComplete,
     onDownload,
 }: {
     group: ReleaseGroup;
@@ -523,6 +497,8 @@ const GroupItem = ({
     onHide?: () => void;
     /** Chercher la série seule, par son nom. */
     onSearch?: () => void;
+    /** Série de Bento à qui il manque des tomes : la compléter. */
+    onComplete?: () => void;
     onDownload: (release: ReleaseResult) => Promise<void>;
 }) => {
     // Fiches choisies : lues tout de suite ; fiche trouvée : lue avec sa
@@ -580,7 +556,7 @@ const GroupItem = ({
                             {group.inBento &&
                                 group.inBento.missing.length > 0 && (
                                     <Text size="xs" c="dimmed">
-                                        Trous dans Bento :{' '}
+                                        Manquants dans Bento :{' '}
                                         {numbersLabel(group.inBento.missing)}
                                     </Text>
                                 )}
@@ -605,6 +581,17 @@ const GroupItem = ({
                             title="Masquer dans les dernières sorties"
                         >
                             <IconEyeOff size={16} />
+                        </ActionIcon>
+                    )}
+                    {onComplete && (
+                        <ActionIcon
+                            variant="subtle"
+                            color="orange"
+                            onClick={onComplete}
+                            aria-label={`Compléter ${group.series}`}
+                            title="Meilleure combinaison pour les tomes manquants"
+                        >
+                            <IconListCheck size={16} />
                         </ActionIcon>
                     )}
                     {onSearch && (
@@ -643,6 +630,8 @@ const GroupItem = ({
     );
 };
 
+const fills = (release: ReleaseResult) => !!release.inBento?.fills.length;
+
 /**
  * Résultats, par série (repliées, sauf une série seule) ou en liste.
  * Couvertures : celle de Bento, sinon celle de la fiche choisie (ou
@@ -660,6 +649,8 @@ const ReleaseList = ({
     onHide,
     query,
     onSearch,
+    fillsFirst,
+    onComplete,
     onDownload,
 }: {
     releases: ReleaseResult[];
@@ -677,16 +668,26 @@ const ReleaseList = ({
     /** Recherche en cours, et nouvelle recherche par le nom d'une série. */
     query: string;
     onSearch: (text: string) => void;
+    /** Les torrents qui comblent des tomes manquants en tête. */
+    fillsFirst: boolean;
+    onComplete: (seriesId: number, series: string) => void;
     onDownload: (release: ReleaseResult) => Promise<void>;
 }) => {
-    const groups = useMemo(
-        () => (grouped ? groupReleases(releases, sort, preferDigital) : []),
-        [releases, sort, preferDigital, grouped],
-    );
-    const sorted = useMemo(
-        () => (grouped ? [] : sortReleases(releases, sort, preferDigital)),
-        [releases, sort, preferDigital, grouped],
-    );
+    const groups = useMemo(() => {
+        const all = grouped ? groupReleases(releases, sort, preferDigital) : [];
+        return fillsFirst
+            ? [
+                  ...all.filter((g) => g.releases.some(fills)),
+                  ...all.filter((g) => !g.releases.some(fills)),
+              ]
+            : all;
+    }, [releases, sort, preferDigital, grouped, fillsFirst]);
+    const sorted = useMemo(() => {
+        const all = grouped ? [] : sortReleases(releases, sort, preferDigital);
+        return fillsFirst
+            ? [...all.filter(fills), ...all.filter((r) => !fills(r))]
+            : all;
+    }, [releases, sort, preferDigital, grouped, fillsFirst]);
     const [opened, setOpened] = useState<string[]>(() =>
         groups.length === 1 ? [groups[0]!.key] : [],
     );
@@ -790,6 +791,16 @@ const ReleaseList = ({
                                         searchText(query).toLowerCase()
                                         ? () =>
                                               onSearch(searchText(group.series))
+                                        : undefined
+                                }
+                                onComplete={
+                                    group.inBento &&
+                                    group.inBento.missing.length > 0
+                                        ? () =>
+                                              onComplete(
+                                                  group.inBento!.seriesId,
+                                                  group.inBento!.name,
+                                              )
                                         : undefined
                                 }
                                 onDownload={onDownload}
@@ -950,7 +961,21 @@ const SearchForm = ({
  */
 export const FindMangaPage = () => {
     const [params, setParams] = useSearchParams();
-    const tab = params.get('tab') === 'sent' ? 'sent' : 'search';
+    const tabParam = params.get('tab');
+    const tab =
+        tabParam === 'sent' || tabParam === 'missing' ? tabParam : 'search';
+    // Série à compléter : ses torrents qui comblent, la meilleure
+    // combinaison.
+    const completeParam = Number(params.get('complete'));
+    const completeId =
+        Number.isInteger(completeParam) && completeParam > 0
+            ? completeParam
+            : undefined;
+    const completing = useQuery(
+        () => (completeId ? fetchSeriesToComplete() : Promise.resolve(null)),
+        [completeId],
+    );
+    const completed = completing.data?.find((s) => s.seriesId === completeId);
     // Recherche lancée, même vide (`?q=` : les dernières sorties).
     const query = params.get('q');
     const sortParam = params.get('sort');
@@ -1008,8 +1033,13 @@ export const FindMangaPage = () => {
     );
     const shown = useMemo(
         () =>
-            filtered?.filter((release) => !hiddenKeys.has(groupKeyOf(release))),
-        [filtered, hiddenKeys],
+            filtered?.filter((release) =>
+                completeId
+                    ? release.inBento?.seriesId === completeId &&
+                      release.inBento.fills.length > 0
+                    : !hiddenKeys.has(groupKeyOf(release)),
+            ),
+        [filtered, hiddenKeys, completeId],
     );
     const hiddenCount = filtered
         ? new Set(filtered.map(groupKeyOf).filter((key) => hiddenKeys.has(key)))
@@ -1121,7 +1151,12 @@ export const FindMangaPage = () => {
             <Tabs
                 value={tab}
                 onChange={(value) =>
-                    update({ tab: value === 'sent' ? 'sent' : null })
+                    update({
+                        tab:
+                            value === 'sent' || value === 'missing'
+                                ? value
+                                : null,
+                    })
                 }
                 keepMounted={false}
             >
@@ -1131,6 +1166,12 @@ export const FindMangaPage = () => {
                         leftSection={<IconSearch size={16} />}
                     >
                         Recherche
+                    </Tabs.Tab>
+                    <Tabs.Tab
+                        value="missing"
+                        leftSection={<IconListCheck size={16} />}
+                    >
+                        À compléter
                     </Tabs.Tab>
                     <Tabs.Tab
                         value="sent"
@@ -1207,6 +1248,26 @@ export const FindMangaPage = () => {
                                             réafficher dans les options)
                                         </Text>
                                     )}
+                                    {completeId && (
+                                        <CompletionPanel
+                                            name={
+                                                completed?.name ??
+                                                shown[0]?.inBento?.name ??
+                                                ''
+                                            }
+                                            missing={
+                                                completed?.missing ??
+                                                shown[0]?.inBento?.missing ??
+                                                []
+                                            }
+                                            releases={shown}
+                                            isSent={isSent}
+                                            onDownload={send}
+                                            onClose={() =>
+                                                update({ complete: null })
+                                            }
+                                        />
+                                    )}
                                     <ReleaseList
                                         key={`${query}|${grouped}`}
                                         releases={shown}
@@ -1228,7 +1289,20 @@ export const FindMangaPage = () => {
                                         }
                                         query={query ?? ''}
                                         onSearch={(text) => {
-                                            update({ q: text, tome: null });
+                                            update({
+                                                q: text,
+                                                tome: null,
+                                                complete: null,
+                                            });
+                                            window.scrollTo({ top: 0 });
+                                        }}
+                                        fillsFirst={!query}
+                                        onComplete={(seriesId, series) => {
+                                            update({
+                                                q: searchText(series),
+                                                tome: null,
+                                                complete: String(seriesId),
+                                            });
                                             window.scrollTo({ top: 0 });
                                         }}
                                         onDownload={send}
@@ -1237,6 +1311,19 @@ export const FindMangaPage = () => {
                             )
                         )}
                     </Stack>
+                </Tabs.Panel>
+                <Tabs.Panel value="missing">
+                    <ToCompleteList
+                        onSearch={(series) => {
+                            update({
+                                tab: null,
+                                q: searchText(series.name),
+                                tome: null,
+                                complete: String(series.seriesId),
+                            });
+                            window.scrollTo({ top: 0 });
+                        }}
+                    />
                 </Tabs.Panel>
                 <Tabs.Panel value="sent">
                     <SeedboxPanel onCleaned={reload} />

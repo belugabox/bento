@@ -11,6 +11,7 @@ import {
 } from '../db/schema';
 import { coverVolumeSql } from '../library/catalog';
 import { draftSettingsOf, saveDraftSettings } from '../library/draftSettings';
+import { listManagedSeries } from '../library/management';
 import { DRAFT_FOLDER, draftGroupOf, resolveInLibrary } from '../library/paths';
 import { seriesNameKey } from '../metadata/seriesNames';
 import {
@@ -95,14 +96,6 @@ const range = (from: number, to: number) =>
     to - from > MAX_RANGE
         ? []
         : Array.from({ length: to - from + 1 }, (_, i) => from + i);
-
-/** Numéros absents entre 1 et le plus grand présent. */
-const gaps = (numbers: Set<number>) => {
-    const last = Math.max(0, ...numbers);
-    return last > MAX_RANGE
-        ? []
-        : range(1, last).filter((n) => !numbers.has(n));
-};
 
 /**
  * Un même torrent (même empreinte) trouvé par plusieurs indexeurs : une
@@ -240,6 +233,41 @@ export class Downloads {
     };
 
     /** Séries de la bibliothèque par nom, avec les numéros de leurs tomes. */
+    /** Séries de la bibliothèque de mangas, avec leurs tomes manquants. */
+    private managedSeries = () => {
+        const library = this.library();
+        return listManagedSeries(this.db).filter(
+            (row) => row.libraryId === library.id,
+        );
+    };
+
+    private missingBySeries = () =>
+        new Map(
+            this.managedSeries().map((row) => [
+                row.id,
+                row.volumesStatus.missing,
+            ]),
+        );
+
+    /**
+     * Séries à compléter : celles de la bibliothèque de mangas à qui il
+     * manque des tomes (comme la page Séries), par nom.
+     */
+    toComplete = () =>
+        this.managedSeries()
+            .filter((row) => row.volumesStatus.missing.length > 0)
+            .map((row) => ({
+                seriesId: row.id,
+                name: row.name,
+                missing: row.volumesStatus.missing,
+                published: row.volumesStatus.published?.count ?? null,
+                count: row.volumeCount,
+                status: row.status,
+                coverUpdatedAt: row.coverUpdatedAt,
+                coverVolumeId: row.coverVolumeId,
+                coverVolumeVersion: row.coverVolumeVersion,
+            }));
+
     private librarySeries = (libraryId: number) => {
         const rows = this.db
             .select({
@@ -400,6 +428,7 @@ export class Downloads {
         this.remember(releases);
         const library = this.library();
         const known = this.librarySeries(library.id);
+        const missingOf = this.missingBySeries();
         // Déjà dans Transmission (envoyé par Bento ou beluga-box) : par
         // empreinte, ou par l'étiquette `tracker:<guid>` de beluga-box.
         const inTransmission = await this.transmission.labels().then(
@@ -446,6 +475,11 @@ export class Downloads {
                           (n) => !match.numbers.has(n),
                       )
                     : [];
+            // Tomes manquants de la série (page Séries : jusqu'au nombre
+            // de tomes parus d'après ses fiches), et ceux que le torrent
+            // comble.
+            const missing = match ? (missingOf.get(match.id) ?? []) : [];
+            const fills = adds.filter((n) => missing.includes(n));
             return {
                 guid: release.guid,
                 title: release.title,
@@ -474,7 +508,8 @@ export class Downloads {
                           // Tomes du torrent que Bento n'a pas.
                           adds,
                           // Trous de la numérotation dans Bento.
-                          missing: gaps(match.numbers),
+                          missing,
+                          fills,
                           count: match.numbers.size,
                           ...match.cover,
                       }

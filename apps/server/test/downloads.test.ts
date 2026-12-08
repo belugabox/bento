@@ -234,7 +234,13 @@ describe('results', () => {
             have: [1, 2, 5],
             adds: [3, 4, 6],
             missing: [3, 4],
+            // Tomes manquants comblés (le 6 n'est pas encore paru).
+            fills: [3, 4],
         });
+        // Séries à compléter, comme la page Séries.
+        expect(downloads.toComplete()).toMatchObject([
+            { name: 'Gantz', missing: [3, 4], published: null, count: 3 },
+        ]);
         expect(result!.tags).toEqual(['Numérique', '1600×2500', 'CBZ']);
         // Apporte-t-il quelque chose ? Non, on ne sait pas, oui (hors Bento).
         expect(result!.useful).toBe(true);

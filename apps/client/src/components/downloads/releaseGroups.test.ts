@@ -84,6 +84,7 @@ describe('groupReleases', () => {
             have: [],
             adds: [],
             missing: [],
+            fills: [],
             count: 3,
             coverUpdatedAt: null,
             coverVolumeId: null,

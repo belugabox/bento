@@ -29,7 +29,7 @@ import {
     IconSortDescending,
     IconWand,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import {
@@ -43,6 +43,7 @@ import { CompletenessBadge } from '@/components/CompletenessBadge';
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
 import { ageLabel, useAgeSteps } from '@/components/ageLimits';
+import { searchText } from '@/components/downloads/releaseGroups';
 import {
     formatSize,
     missingVolumesLabel,
@@ -60,6 +61,7 @@ import {
     setSeriesStatus,
     setVolumeCountSite,
 } from '@/services/api';
+import { UserContext } from '@/services/auth';
 import { useQuery } from '@/services/useQuery';
 
 /** Filtres fins de l'onglet « Toutes » (bouton « Filtres »). */
@@ -238,13 +240,17 @@ const formatDay = (iso: string | null) =>
  */
 const VolumesCountLine = ({
     seriesId,
+    name,
     status,
     onChanged,
 }: {
     seriesId: number;
+    name: string;
     status: ManagedSeries['volumesStatus'];
     onChanged: () => void;
 }) => {
+    // Prowlarr et Transmission configurés : chercher les tomes manquants.
+    const canDownload = !!useContext(UserContext)?.canDownload;
     const counts = status.published ? [status.published, ...status.others] : [];
     const choosable = counts.length > 1 || status.chosen !== null;
     if (status.missing.length === 0 && !choosable) return null;
@@ -267,6 +273,17 @@ const VolumesCountLine = ({
                     ? missingVolumesLabel(status)
                     : publishedLabel(status)}
             </Text>
+            {canDownload && status.missing.length > 0 && (
+                <Anchor
+                    component={Link}
+                    to={`/find?q=${encodeURIComponent(searchText(name))}&complete=${seriesId}`}
+                    size="xs"
+                    style={{ flexShrink: 0 }}
+                    aria-label={`Chercher les tomes manquants de ${name}`}
+                >
+                    Chercher
+                </Anchor>
+            )}
             {choosable && (
                 <Menu position="bottom-end" withinPortal>
                     <Menu.Target>
@@ -638,6 +655,7 @@ const SeriesRow = ({
                 </Text>
                 <VolumesCountLine
                     seriesId={s.id}
+                    name={s.name}
                     status={s.volumesStatus}
                     onChanged={reload}
                 />
