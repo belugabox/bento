@@ -29,6 +29,43 @@ const mostCommon = (names: string[]) => {
 const packFirst = (release: ReleaseResult) =>
     !release.volumes || release.volumes.from !== release.volumes.to ? 0 : 1;
 
+/** Dans une série : les packs, puis les tomes par numéro (ordre gardé). */
+const byVolume = (releases: ReleaseResult[]) =>
+    releases
+        .map((release, rank) => ({ release, rank }))
+        .sort(
+            (a, b) =>
+                packFirst(a.release) - packFirst(b.release) ||
+                (a.release.volumes?.from ?? 0) -
+                    (b.release.volumes?.from ?? 0) ||
+                a.rank - b.rank,
+        )
+        .map(({ release }) => release);
+
+/**
+ * Séries hors de Bento qui ont trouvé la même fiche (« Memoire Filante »
+ * et « Memoire Filante Sai Asai ») : un seul groupe, au nom de la fiche.
+ */
+export const mergeBySheet = (
+    groups: ReleaseGroup[],
+    sheetOf: (key: string) => { id: string; title: string } | undefined,
+): ReleaseGroup[] => {
+    const merged: ReleaseGroup[] = [];
+    const bySheet = new Map<string, ReleaseGroup>();
+    for (const group of groups) {
+        const sheet = group.inBento ? undefined : sheetOf(group.key);
+        const into = sheet && bySheet.get(sheet.id);
+        if (into) {
+            into.releases = byVolume([...into.releases, ...group.releases]);
+            continue;
+        }
+        const copy = { ...group, ...(sheet && { series: sheet.title }) };
+        if (sheet) bySheet.set(sheet.id, copy);
+        merged.push(copy);
+    }
+    return merged;
+};
+
 /**
  * Résultats par série : les séries dans l'ordre de leur meilleur torrent
  * pour le tri choisi ; dans chaque série, les packs puis les tomes par
@@ -52,16 +89,7 @@ export const groupReleases = (
                 mostCommon(items.map((r) => r.series).filter(Boolean)) ??
                 items[0]!.title,
             inBento,
-            releases: items
-                .map((release, rank) => ({ release, rank }))
-                .sort(
-                    (a, b) =>
-                        packFirst(a.release) - packFirst(b.release) ||
-                        (a.release.volumes?.from ?? 0) -
-                            (b.release.volumes?.from ?? 0) ||
-                        a.rank - b.rank,
-                )
-                .map(({ release }) => release),
+            releases: byVolume(items),
         };
     });
 };

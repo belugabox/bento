@@ -20,8 +20,9 @@ import {
 } from '../metadata/sourceLink';
 import { badRequest, notFound } from '../tools/errors';
 import type { Logger } from '../tools/logger';
-import type { Prowlarr, Release } from './prowlarr';
+import type { Prowlarr, Release, TorrentSource } from './prowlarr';
 import { parseRelease, volumesLabel } from './releaseNames';
+import { torrentFiles } from './torrentFiles';
 import {
     TORRENT_STATUS,
     type Transmission,
@@ -53,6 +54,62 @@ export const DEFAULT_FIND_OPTIONS: FindOptions = {
 };
 
 const OPTIONS_KEY = 'findOptions';
+const HIDDEN_KEY = 'findHidden';
+// Plage de tomes lue dans un nom : au-delà, une année ou un numéro étrange.
+const MAX_RANGE = 500;
+// Ménage de la seedbox : torrents terminés et rapatriés.
+export type SeedboxTorrent = {
+    hash: string;
+    name: string;
+    size: number;
+    /** Envoi / réception (null : inconnu). */
+    ratio: number | null;
+    /** Fin du téléchargement (ms), null si inconnue. */
+    doneAt: number | null;
+    /** `draft` : brouillon encore à publier ; `published` : publié ou retiré. */
+    state: 'draft' | 'published';
+};
+
+/** Série masquée dans les dernières sorties. */
+export type HiddenSeries = { key: string; name: string };
+
+const range = (from: number, to: number) =>
+    to - from > MAX_RANGE
+        ? []
+        : Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+/** Numéros absents entre 1 et le plus grand présent. */
+const gaps = (numbers: Set<number>) => {
+    const last = Math.max(0, ...numbers);
+    return last > MAX_RANGE
+        ? []
+        : range(1, last).filter((n) => !numbers.has(n));
+};
+
+/**
+ * Un même torrent (même empreinte) trouvé par plusieurs indexeurs : une
+ * seule ligne, celle qui a le plus de seeders, avec les autres indexeurs.
+ */
+const mergeDuplicates = (releases: Release[]) => {
+    const groups = new Map<string, Release[]>();
+    for (const release of releases) {
+        const key = release.infoHash ?? `guid:${release.guid}`;
+        groups.set(key, [...(groups.get(key) ?? []), release]);
+    }
+    return [...groups.values()].map((group) => {
+        const [release, ...others] = [...group].sort(
+            (a, b) => b.seeders - a.seeders,
+        );
+        return {
+            release: release!,
+            alsoOn: others.map((other) => ({
+                indexer: other.indexer,
+                seeders: other.seeders,
+                infoUrl: other.infoUrl,
+            })),
+        };
+    });
+};
 
 export type DownloadsOptions = {
     /** Catégorie beluga-box : étiquette `type:<type>`, rapatriée dans `_draft`. */
@@ -123,7 +180,10 @@ export const autoFillFolders = (db: Db, libraryId: number) =>
  * attendre.
  */
 export class Downloads {
-    private results = new Map<string, { release: Release; at: number }>();
+    private results = new Map<
+        string,
+        { release: Release; at: number; torrent?: TorrentSource }
+    >();
     private timer?: NodeJS.Timeout;
     private watching = false;
 
@@ -337,7 +397,7 @@ export class Downloads {
             .all();
         const sentGuids = new Set(sent.map((row) => row.guid));
         const sentHashes = new Set(sent.map((row) => row.hash));
-        return releases.map((release) => {
+        return mergeDuplicates(releases).map(({ release, alsoOn }) => {
             const info = parseRelease(release.title);
             const match = info.series
                 ? known.get(seriesNameKey(info.series))
@@ -352,6 +412,13 @@ export class Downloads {
                       )
                       .sort((a, b) => a - b)
                 : [];
+            // Tomes du torrent absents de Bento (numérotés, 500 au plus).
+            const adds =
+                match && info.volumes && !info.kind
+                    ? range(info.volumes.from, info.volumes.to).filter(
+                          (n) => !match.numbers.has(n),
+                      )
+                    : [];
             return {
                 guid: release.guid,
                 title: release.title,
@@ -368,12 +435,19 @@ export class Downloads {
                 volumesLabel: volumesLabel(info),
                 complete: info.complete,
                 french: info.french,
+                tags: info.tags,
+                // Le même torrent (même empreinte) sur d'autres indexeurs.
+                alsoOn,
                 inBento: match
                     ? {
                           seriesId: match.id,
                           name: match.name,
                           // Tomes du torrent déjà là (tous, sans numéro).
                           have: info.volumes && !info.kind ? have : [],
+                          // Tomes du torrent que Bento n'a pas.
+                          adds,
+                          // Trous de la numérotation dans Bento.
+                          missing: gaps(match.numbers),
                           count: match.numbers.size,
                           ...match.cover,
                       }
@@ -398,6 +472,108 @@ export class Downloads {
         return { free: dir ? await this.transmission.freeSpace(dir) : null };
     };
 
+    /** Le .torrent d'un résultat, lu une fois (contenu, puis envoi). */
+    private torrentOf = async (guid: string) => {
+        const kept = this.results.get(guid);
+        if (!kept) throw notFound('Résultat oublié : relance la recherche');
+        kept.torrent ??= await this.prowlarr.torrent(kept.release);
+        return kept.torrent;
+    };
+
+    /**
+     * Fichiers d'un résultat, lus dans son .torrent ; null pour un lien
+     * magnet (la liste ne vient qu'avec le téléchargement).
+     */
+    files = async (guid: string) => {
+        const torrent = await this.torrentOf(guid);
+        if (!('metainfo' in torrent)) return { name: null, files: null };
+        try {
+            return torrentFiles(torrent.metainfo);
+        } catch (error) {
+            throw badRequest((error as Error).message);
+        }
+    };
+
+    /** Séries masquées dans les dernières sorties. */
+    hidden = (): HiddenSeries[] => {
+        const row = this.db
+            .select()
+            .from(settingsTable)
+            .where(eq(settingsTable.key, HIDDEN_KEY))
+            .get();
+        return Array.isArray(row?.value) ? (row.value as HiddenSeries[]) : [];
+    };
+
+    saveHidden = (list: HiddenSeries[]) => {
+        const unique = [
+            ...new Map(list.map((item) => [item.key, item])).values(),
+        ];
+        this.db
+            .insert(settingsTable)
+            .values({ key: HIDDEN_KEY, value: unique })
+            .onConflictDoUpdate({
+                target: settingsTable.key,
+                set: { value: unique },
+            })
+            .run();
+        return unique;
+    };
+
+    /**
+     * Torrents de Bento terminés et rapatriés, que l'on peut supprimer de
+     * la seedbox : brouillon arrivé (encore à publier), ou plus suivi
+     * (publié, ou retiré de la liste). Jamais un torrent en cours.
+     */
+    seedbox = async () => {
+        const [space, torrents] = await Promise.all([
+            this.space(),
+            this.transmission.labelled(BENTO_LABEL),
+        ]);
+        const rows = new Map(
+            this.db
+                .select({
+                    hash: downloads.hash,
+                    arrivedAt: downloads.arrivedAt,
+                })
+                .from(downloads)
+                .all()
+                .map((row) => [row.hash, row]),
+        );
+        const removable: SeedboxTorrent[] = torrents.flatMap((torrent) => {
+            const row = rows.get(torrent.hash);
+            if (!torrent.done || (row && !row.arrivedAt)) return [];
+            return [
+                {
+                    hash: torrent.hash,
+                    name: torrent.name,
+                    size: torrent.size,
+                    ratio: Number.isFinite(torrent.ratio)
+                        ? torrent.ratio
+                        : torrent.ratio === Infinity
+                          ? 999
+                          : null,
+                    doneAt: torrent.doneAt,
+                    state: row ? 'draft' : 'published',
+                },
+            ];
+        });
+        return { free: space.free, torrents: removable };
+    };
+
+    /** Supprime de la seedbox des torrents du ménage (avec leurs fichiers). */
+    cleanSeedbox = async (hashes: string[]) => {
+        const removable = new Set(
+            (await this.seedbox()).torrents.map((torrent) => torrent.hash),
+        );
+        for (const hash of hashes) {
+            if (!removable.has(hash)) continue;
+            await this.transmission.remove(hash, true);
+            // Le brouillon reste : la ligne ne sert plus.
+            this.db.delete(downloads).where(eq(downloads.hash, hash)).run();
+        }
+        return this.seedbox();
+    };
+
     /** Envoie un résultat de la dernière recherche à Transmission. */
     send = async (
         guid: string,
@@ -409,7 +585,7 @@ export class Downloads {
             throw notFound('Résultat oublié : relance la recherche');
         }
         const library = this.library();
-        const torrent = await this.prowlarr.torrent(release);
+        const torrent = await this.torrentOf(guid);
         const added = await this.transmission.add(
             torrent,
             this.options.downloadDir,

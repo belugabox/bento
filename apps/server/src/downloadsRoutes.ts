@@ -50,111 +50,170 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
         if (!downloads) throw badRequest(NOT_CONFIGURED);
         return downloads;
     };
-    return new Hono<AuthEnv>()
-        .get('/', requireAdmin, async (c) =>
-            c.json(
-                downloads
-                    ? { enabled: true as const, ...(await downloads.list()) }
-                    : {
-                          enabled: false as const,
-                          error: null,
-                          downloads: [] as Awaited<
-                              ReturnType<Downloads['list']>
-                          >['downloads'],
-                      },
-            ),
-        )
-        .get(
-            '/search',
-            requireAdmin,
-            zValidator(
-                'query',
-                z.object({
-                    q: z.string().max(200),
-                    categories: categoriesParam,
-                }),
-            ),
-            async (c) => {
-                const { q, categories } = c.req.valid('query');
-                return c.json(await service().search(q, categories));
-            },
-        )
-        .get('/options', requireAdmin, (c) => c.json(service().findOptions()))
-        .put(
-            '/options',
-            requireAdmin,
-            zValidator('json', findOptionsSchema),
-            (c) => c.json(service().saveFindOptions(c.req.valid('json'))),
-        )
-        .get('/indexers', requireAdmin, async (c) =>
-            c.json(await service().indexers()),
-        )
-        .get('/space', requireAdmin, async (c) =>
-            c.json(await service().space()),
-        )
-        .post(
-            '/',
-            requireAdmin,
-            zValidator(
-                'json',
-                z.object({
-                    guid: z.string().min(1).max(2000),
-                    sources: z
-                        .array(sourceLink)
-                        .max(METADATA_SOURCES.length)
-                        .default([]),
-                }),
-            ),
-            async (c) => {
-                const { guid, sources } = c.req.valid('json');
-                return c.json(
-                    await service().send(guid, sources, c.var.user.id),
-                );
-            },
-        )
-        .post(
-            '/filled',
-            requireAdmin,
-            zValidator(
-                'json',
-                z.object({
-                    libraryId: z.number().int().positive(),
-                    folder: z.string().min(1),
-                }),
-            ),
-            (c) => {
-                const { libraryId, folder } = c.req.valid('json');
-                service().filled(libraryId, folder);
-                return c.json({ ok: true });
-            },
-        )
-        .post(
-            '/:id/pause',
-            requireAdmin,
-            zValidator('param', idParam),
-            async (c) => c.json(await service().pause(c.req.valid('param').id)),
-        )
-        .post(
-            '/:id/resume',
-            requireAdmin,
-            zValidator('param', idParam),
-            async (c) =>
-                c.json(await service().resume(c.req.valid('param').id)),
-        )
-        .delete(
-            '/:id',
-            requireAdmin,
-            zValidator('param', idParam),
-            zValidator(
-                'query',
-                z.object({ torrent: z.enum(['0', '1']).optional() }),
-            ),
-            async (c) =>
+    return (
+        new Hono<AuthEnv>()
+            .get('/', requireAdmin, async (c) =>
                 c.json(
-                    await service().remove(
-                        c.req.valid('param').id,
-                        c.req.valid('query').torrent === '1',
-                    ),
+                    downloads
+                        ? {
+                              enabled: true as const,
+                              ...(await downloads.list()),
+                          }
+                        : {
+                              enabled: false as const,
+                              error: null,
+                              downloads: [] as Awaited<
+                                  ReturnType<Downloads['list']>
+                              >['downloads'],
+                          },
                 ),
-        );
+            )
+            .get(
+                '/search',
+                requireAdmin,
+                zValidator(
+                    'query',
+                    z.object({
+                        q: z.string().max(200),
+                        categories: categoriesParam,
+                    }),
+                ),
+                async (c) => {
+                    const { q, categories } = c.req.valid('query');
+                    return c.json(await service().search(q, categories));
+                },
+            )
+            // Fichiers d'un résultat (son guid est souvent une adresse).
+            .get(
+                '/files',
+                requireAdmin,
+                zValidator(
+                    'query',
+                    z.object({ guid: z.string().min(1).max(2000) }),
+                ),
+                async (c) =>
+                    c.json(await service().files(c.req.valid('query').guid)),
+            )
+            .get('/hidden', requireAdmin, (c) => c.json(service().hidden()))
+            .put(
+                '/hidden',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        series: z
+                            .array(
+                                z.object({
+                                    key: z.string().min(1).max(200),
+                                    name: z.string().min(1).max(200),
+                                }),
+                            )
+                            .max(1000),
+                    }),
+                ),
+                (c) => c.json(service().saveHidden(c.req.valid('json').series)),
+            )
+            .get('/seedbox', requireAdmin, async (c) =>
+                c.json(await service().seedbox()),
+            )
+            .post(
+                '/seedbox/clean',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        hashes: z
+                            .array(z.string().regex(/^[0-9a-f]{40}$/))
+                            .max(500),
+                    }),
+                ),
+                async (c) =>
+                    c.json(
+                        await service().cleanSeedbox(
+                            c.req.valid('json').hashes,
+                        ),
+                    ),
+            )
+            .get('/options', requireAdmin, (c) =>
+                c.json(service().findOptions()),
+            )
+            .put(
+                '/options',
+                requireAdmin,
+                zValidator('json', findOptionsSchema),
+                (c) => c.json(service().saveFindOptions(c.req.valid('json'))),
+            )
+            .get('/indexers', requireAdmin, async (c) =>
+                c.json(await service().indexers()),
+            )
+            .get('/space', requireAdmin, async (c) =>
+                c.json(await service().space()),
+            )
+            .post(
+                '/',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        guid: z.string().min(1).max(2000),
+                        sources: z
+                            .array(sourceLink)
+                            .max(METADATA_SOURCES.length)
+                            .default([]),
+                    }),
+                ),
+                async (c) => {
+                    const { guid, sources } = c.req.valid('json');
+                    return c.json(
+                        await service().send(guid, sources, c.var.user.id),
+                    );
+                },
+            )
+            .post(
+                '/filled',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        libraryId: z.number().int().positive(),
+                        folder: z.string().min(1),
+                    }),
+                ),
+                (c) => {
+                    const { libraryId, folder } = c.req.valid('json');
+                    service().filled(libraryId, folder);
+                    return c.json({ ok: true });
+                },
+            )
+            .post(
+                '/:id/pause',
+                requireAdmin,
+                zValidator('param', idParam),
+                async (c) =>
+                    c.json(await service().pause(c.req.valid('param').id)),
+            )
+            .post(
+                '/:id/resume',
+                requireAdmin,
+                zValidator('param', idParam),
+                async (c) =>
+                    c.json(await service().resume(c.req.valid('param').id)),
+            )
+            .delete(
+                '/:id',
+                requireAdmin,
+                zValidator('param', idParam),
+                zValidator(
+                    'query',
+                    z.object({ torrent: z.enum(['0', '1']).optional() }),
+                ),
+                async (c) =>
+                    c.json(
+                        await service().remove(
+                            c.req.valid('param').id,
+                            c.req.valid('query').torrent === '1',
+                        ),
+                    ),
+            )
+    );
 };

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { ReleaseResult } from '@/services/api';
 
-import { groupReleases } from './releaseGroups';
+import { withAuthors } from './foundSheets';
+import { groupReleases, mergeBySheet } from './releaseGroups';
 
 const release = (
     guid: string,
@@ -23,6 +24,8 @@ const release = (
     complete: false,
     french: false,
     inBento: null,
+    tags: [],
+    alsoOn: [],
     inTransmission: false,
     sent: false,
     ...more,
@@ -78,6 +81,8 @@ describe('groupReleases', () => {
             seriesId: 1,
             name: 'Dr. Stone',
             have: [],
+            adds: [],
+            missing: [],
             count: 3,
             coverUpdatedAt: null,
             coverVolumeId: null,
@@ -98,5 +103,54 @@ describe('groupReleases', () => {
         );
         expect(groups.map((g) => g.series)).toEqual(['Dr. Stone', 'x', 'y']);
         expect(groups[0]!.inBento).toBe(inBento);
+    });
+
+    it('merges the series that found the same sheet, named after it', () => {
+        const groups = groupReleases(
+            [
+                release('a2', {
+                    series: 'Memoire Filante Sai Asai',
+                    seriesKey: 'memoire filante sai asai',
+                    seeders: 9,
+                    volumes: { from: 2, to: 2 },
+                }),
+                release('b', { series: 'Akira', seriesKey: 'akira' }),
+                release('a1', {
+                    series: 'Memoire Filante',
+                    seriesKey: 'memoire filante',
+                    volumes: { from: 1, to: 1 },
+                }),
+            ],
+            'seeders',
+        );
+        const sheet = { id: 'Memoire-filante', title: 'Mémoire filante' };
+        const merged = mergeBySheet(groups, (key) =>
+            key.startsWith('memoire') ? sheet : undefined,
+        );
+        expect(
+            merged.map((g) => [g.series, g.releases.map((r) => r.guid)]),
+        ).toEqual([
+            ['Mémoire filante', ['a1', 'a2']],
+            ['Akira', ['b']],
+        ]);
+    });
+});
+
+describe('withAuthors', () => {
+    it('reads a series name followed by its authors', () => {
+        expect(
+            withAuthors(
+                'Memoire Filante Sai Asai',
+                'Mémoire filante',
+                'Sai ASAI / Nishi',
+            ),
+        ).toBe(true);
+        expect(
+            withAuthors('Memoire Filante 2', 'Mémoire filante', 'Sai ASAI'),
+        ).toBe(false);
+        expect(
+            withAuthors('Memoire Filante', 'Mémoire filante', 'Sai ASAI'),
+        ).toBe(false);
+        expect(withAuthors('Gantz Oku', 'Akira', 'OKU Hiroya')).toBe(false);
     });
 });

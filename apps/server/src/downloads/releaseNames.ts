@@ -14,6 +14,37 @@ export type ReleaseInfo = {
     complete: boolean;
     /** Mention du français (FRENCH, VF, FR ; pas VOSTFR). */
     french: boolean;
+    /**
+     * Ce que le nom dit de la qualité ou de l'édition : « Numérique »,
+     * « Scan », « 1600×2500 », « Couleur », « Perfect », « CBZ »…
+     */
+    tags: string[];
+};
+
+// Mentions de qualité, d'édition et de format, dans cet ordre.
+const TAGS: [RegExp, string][] = [
+    [/\b(?:digital|num[ée]rique|webrip)\b/i, 'Numérique'],
+    [/\bscan(?:s|trad)?\b/i, 'Scan'],
+    [/\b(?:couleurs?|colou?r)\b/i, 'Couleur'],
+    [/[ée]dition originale/i, 'Édition originale'],
+    [/\bperfect\b/i, 'Perfect'],
+    [/\bdeluxe\b/i, 'Deluxe'],
+    [/\bkanzenban\b/i, 'Kanzenban'],
+    [/\bultimate\b/i, 'Ultimate'],
+    [/\bcbz\b/i, 'CBZ'],
+    [/\bcbr\b/i, 'CBR'],
+    [/\bpdf\b/i, 'PDF'],
+    [/\bepub\b/i, 'EPUB'],
+];
+const RESOLUTION = /\b(\d{3,4})\s*x\s*(\d{3,4})\b/i;
+
+const tagsOf = (title: string) => {
+    const tags = TAGS.filter(([pattern]) => pattern.test(title)).map(
+        ([, tag]) => tag,
+    );
+    const resolution = RESOLUTION.exec(title);
+    if (resolution) tags.splice(1, 0, `${resolution[1]}×${resolution[2]}`);
+    return tags;
 };
 
 // « FRENCH », « [FR] », « VF », « TrueFrench » ; « VOSTFR » n'est pas du
@@ -99,6 +130,7 @@ export const parseRelease = (title: string): ReleaseInfo => {
         ...(kind && { kind }),
         complete: COMPLETE.test(clean),
         french,
+        tags: tagsOf(clean),
     };
 };
 

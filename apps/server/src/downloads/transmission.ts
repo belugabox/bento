@@ -188,6 +188,52 @@ export class Transmission {
             'delete-local-data': deleteLocalData,
         }).then(() => undefined);
 
+    /**
+     * Torrents qui portent une étiquette (« bento »), avec ce qu'il faut
+     * pour le ménage : avancement, ratio (null : inconnu), fin (ms).
+     */
+    labelled = async (wanted: string) =>
+        (
+            (
+                await this.rpc<{
+                    torrents?: {
+                        hashString: string;
+                        name: string;
+                        labels?: string[];
+                        percentDone: number;
+                        uploadRatio: number;
+                        doneDate: number;
+                        sizeWhenDone: number;
+                    }[];
+                }>('torrent-get', {
+                    fields: [
+                        'hashString',
+                        'name',
+                        'labels',
+                        'percentDone',
+                        'uploadRatio',
+                        'doneDate',
+                        'sizeWhenDone',
+                    ],
+                })
+            ).torrents ?? []
+        )
+            .filter((torrent) => (torrent.labels ?? []).includes(wanted))
+            .map((torrent) => ({
+                hash: torrent.hashString.toLowerCase(),
+                name: torrent.name,
+                done: torrent.percentDone >= 1,
+                size: torrent.sizeWhenDone,
+                // -1 : pas encore de ratio ; -2 : infini.
+                ratio:
+                    torrent.uploadRatio === -2
+                        ? Infinity
+                        : torrent.uploadRatio >= 0
+                          ? torrent.uploadRatio
+                          : null,
+                doneAt: torrent.doneDate > 0 ? torrent.doneDate * 1000 : null,
+            }));
+
     /** Dossier de téléchargement par défaut. */
     downloadDir = async () =>
         (

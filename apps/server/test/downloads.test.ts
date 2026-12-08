@@ -7,12 +7,14 @@ import type {
     Prowlarr,
     Release,
     SearchOptions,
+    TorrentSource,
 } from '../src/downloads/prowlarr';
 import type {
     Transmission,
     TransmissionTorrent,
 } from '../src/downloads/transmission';
 import { draftSettingsOf } from '../src/library/draftSettings';
+import { bencode } from './bencode';
 import { authDeps, sessionCookie, setup, silent, writeCbz } from './helpers';
 
 const release = (guid: string, title: string, more: Partial<Release> = {}) =>
@@ -36,6 +38,8 @@ const release = (guid: string, title: string, more: Partial<Release> = {}) =>
 // Recherches reçues par le faux Prowlarr.
 let prowlarrQueries: string[] = [];
 let prowlarrOptions: SearchOptions[] = [];
+// .torrent rendu par le faux Prowlarr.
+let torrentSource: TorrentSource = { metainfo: 'ZA==' };
 
 const fakeProwlarr = (results: Release[]) =>
     ({
@@ -59,7 +63,7 @@ const fakeProwlarr = (results: Release[]) =>
             prowlarrOptions.push(options ?? {});
             return results;
         },
-        torrent: async () => ({ metainfo: 'ZA==' }),
+        torrent: async () => torrentSource,
     }) as unknown as Prowlarr;
 
 /** Faux Transmission en mémoire. */
@@ -107,6 +111,17 @@ const fakeTransmission = () => {
             torrents.delete(hash);
             removed.push({ hash, files });
         },
+        labelled: async (wanted: string) =>
+            [...torrents.values()]
+                .filter((t) => t.labels.includes(wanted))
+                .map((t) => ({
+                    hash: t.hashString,
+                    name: t.name,
+                    done: t.percentDone >= 1,
+                    size: t.sizeWhenDone,
+                    ratio: 1.5,
+                    doneAt: 1000,
+                })),
         downloadDir: async () => '/downloads',
         freeSpace: async () => 5_000_000,
     };
@@ -184,6 +199,132 @@ describe('search', () => {
             { indexerIds: [1], categories: [107103] },
         ]);
         expect(results).toMatchObject([{ series: 'Gantz' }]);
+    });
+});
+
+describe('results', () => {
+    it('merges a torrent found by two indexers', async () => {
+        const { downloads } = service([
+            release('t1', 'Gantz T03', { infoHash: 'aa', seeders: 3 }),
+            release('y1', 'Gantz T03', {
+                infoHash: 'aa',
+                seeders: 9,
+                indexer: 'Ygg',
+            }),
+            release('t2', 'Gantz T04'),
+        ]);
+        const results = await downloads.search('Gantz');
+        expect(results.map((r) => r.guid)).toEqual(['y1', 't2']);
+        expect(results[0]!.alsoOn).toEqual([
+            { indexer: 'Tracker', seeders: 3, infoUrl: null },
+        ]);
+    });
+
+    it('tells the volumes a torrent adds, the gaps, and its tags', async () => {
+        await writeCbz(ctx.file('Gantz/Gantz T05.cbz'));
+        await ctx.scanner.scan(ctx.library.id);
+        const { downloads } = service([
+            release('g', 'Gantz T01-T06 FRENCH Digital [1600x2500] CBZ'),
+        ]);
+        const [result] = await downloads.search('Gantz');
+        expect(result!.inBento).toMatchObject({
+            have: [1, 2, 5],
+            adds: [3, 4, 6],
+            missing: [3, 4],
+        });
+        expect(result!.tags).toEqual(['Numérique', '1600×2500', 'CBZ']);
+    });
+
+    it("lists a torrent's files, read once for the sending", async () => {
+        torrentSource = {
+            metainfo: bencode({
+                info: {
+                    name: 'Gantz pack',
+                    files: [
+                        { length: 300, path: ['Gantz T01.cbz'] },
+                        { length: 4, path: ['__MACOSX', '._Gantz T01.cbz'] },
+                        { length: 12, path: ['lisez-moi.txt'] },
+                    ],
+                },
+            }).toString('base64'),
+        };
+        const { downloads, transmission } = service([
+            release('g', 'Gantz pack'),
+        ]);
+        await downloads.search('Gantz');
+        expect(await downloads.files('g')).toEqual({
+            name: 'Gantz pack',
+            files: [
+                { path: 'Gantz pack/Gantz T01.cbz', size: 300, volume: true },
+                {
+                    path: 'Gantz pack/__MACOSX/._Gantz T01.cbz',
+                    size: 4,
+                    volume: false,
+                },
+                { path: 'Gantz pack/lisez-moi.txt', size: 12, volume: false },
+            ],
+        });
+        await downloads.send('g', [], null);
+        expect(transmission.torrents.size).toBe(1);
+        torrentSource = { magnet: 'magnet:?xt=urn:btih:aa' };
+        await downloads.search('Gantz');
+        expect(await downloads.files('g')).toEqual({ name: null, files: null });
+        torrentSource = { metainfo: 'ZA==' };
+        await expect(downloads.files('inconnu')).rejects.toThrow('oublié');
+    });
+
+    it('hides series from the latest releases, once each', () => {
+        const { downloads } = service([]);
+        expect(downloads.hidden()).toEqual([]);
+        downloads.saveHidden([
+            { key: 'gantz', name: 'Gantz' },
+            { key: 'gantz', name: 'GANTZ' },
+            { key: 'akira', name: 'Akira' },
+        ]);
+        expect(downloads.hidden()).toEqual([
+            { key: 'gantz', name: 'GANTZ' },
+            { key: 'akira', name: 'Akira' },
+        ]);
+    });
+});
+
+describe('seedbox', () => {
+    it('cleans only finished torrents whose files have arrived', async () => {
+        const { downloads, transmission } = service([
+            release('g1', 'Gantz T03 FRENCH'),
+        ]);
+        await downloads.search('Gantz');
+        await downloads.send('g1', [], null);
+        const sent = transmission.torrents.get('hash1')!;
+        sent.percentDone = 1;
+        // Publié (plus suivi) : terminé, étiquette bento.
+        transmission.torrents.set('hash9', {
+            ...sent,
+            hashString: 'hash9',
+            name: 'Akira',
+            labels: ['bento'],
+        });
+        // D'un autre (beluga-box) : jamais proposé.
+        transmission.torrents.set('hash8', {
+            ...sent,
+            hashString: 'hash8',
+            labels: ['type:manga'],
+        });
+        const seedbox = await downloads.seedbox();
+        expect(seedbox.free).toBe(5_000_000);
+        // hash1 : terminé, mais pas encore rapatrié.
+        expect(seedbox.torrents).toEqual([
+            {
+                hash: 'hash9',
+                name: 'Akira',
+                size: 1000,
+                ratio: 1.5,
+                doneAt: 1000,
+                state: 'published',
+            },
+        ]);
+        await downloads.cleanSeedbox(['hash9', 'hash1', 'hash8']);
+        expect(transmission.removed).toEqual([{ hash: 'hash9', files: true }]);
     });
 });
 

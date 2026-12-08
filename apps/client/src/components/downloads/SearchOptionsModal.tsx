@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 
 import {
     type FindOptions,
+    type HiddenSeries,
     type ProwlarrIndexer,
     fetchIndexers,
 } from '@/services/api';
@@ -109,12 +110,16 @@ const OptionsForm = ({
     onClose,
     onApply,
     onSaveDefaults,
+    hidden,
+    onUnhide,
 }: {
     options: FindOptions;
     defaults: FindOptions;
     onClose: () => void;
     onApply: (options: FindOptions) => void;
     onSaveDefaults: (options: FindOptions) => Promise<unknown>;
+    hidden: HiddenSeries[];
+    onUnhide: (key: string) => Promise<unknown>;
 }) => {
     const indexers = useQuery(fetchIndexers, []);
     const [chosen, setChosen] = useState<Chosen | null>(null);
@@ -170,6 +175,30 @@ const OptionsForm = ({
                 checked={frenchOnly}
                 onChange={(event) => setFrenchOnly(event.currentTarget.checked)}
             />
+            {hidden.length > 0 && (
+                <Stack gap={4}>
+                    <Text size="sm" fw={500}>
+                        Séries masquées dans les dernières sorties
+                    </Text>
+                    {hidden.map((item) => (
+                        <Group key={item.key} justify="space-between" gap="xs">
+                            <Text size="sm">{item.name}</Text>
+                            <Button
+                                size="compact-xs"
+                                variant="subtle"
+                                onClick={() => {
+                                    setError(undefined);
+                                    onUnhide(item.key).catch((cause: Error) =>
+                                        setError(cause.message),
+                                    );
+                                }}
+                            >
+                                Réafficher
+                            </Button>
+                        </Group>
+                    ))}
+                </Stack>
+            )}
             {error && (
                 <Alert color="red" variant="light">
                     {error}
@@ -246,6 +275,8 @@ export const SearchOptionsModal = ({
     onClose: () => void;
     onApply: (options: FindOptions) => void;
     onSaveDefaults: (options: FindOptions) => Promise<unknown>;
+    hidden: HiddenSeries[];
+    onUnhide: (key: string) => Promise<unknown>;
 }) => (
     <Modal opened={opened} onClose={props.onClose} title="Options de recherche">
         {opened && <OptionsForm {...props} />}

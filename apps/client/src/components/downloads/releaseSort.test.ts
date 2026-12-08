@@ -23,6 +23,8 @@ const release = (
     complete: false,
     french: false,
     inBento: null,
+    tags: [],
+    alsoOn: [],
     inTransmission: false,
     sent: false,
     ...more,

@@ -30,6 +30,8 @@ const release = (
     complete: false,
     french: false,
     inBento: null,
+    tags: [],
+    alsoOn: [],
     inTransmission: false,
     sent: false,
     ...more,
@@ -64,6 +66,11 @@ const mockServer = (given: Record<string, unknown>) => {
         'GET /downloads/options': given['GET /downloads/options'] ?? {
             categories: {},
             frenchOnly: false,
+        },
+        'GET /downloads/hidden': given['GET /downloads/hidden'] ?? [],
+        'GET /downloads/seedbox': given['GET /downloads/seedbox'] ?? {
+            free: null,
+            torrents: [],
         },
     };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -122,6 +129,8 @@ describe('FindMangaPage', () => {
                         seriesId: 3,
                         name: 'Gantz',
                         have: [1, 2],
+                        adds: [],
+                        missing: [],
                         count: 2,
                         coverUpdatedAt: null,
                         coverVolumeId: null,
@@ -148,6 +157,8 @@ describe('FindMangaPage', () => {
             seriesId: 3,
             name: 'Gantz',
             have: [],
+            adds: [],
+            missing: [],
             count: 37,
             coverUpdatedAt: '2026-12-01',
             coverVolumeId: null,
@@ -390,6 +401,167 @@ describe('FindMangaPage', () => {
         });
         expect(await screen.findByText('1 résultat')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Options' })).toBeTruthy();
+    });
+
+    it('shows what a torrent brings, its quality and its files', async () => {
+        mockServer({
+            'GET /downloads/search': [
+                release('A', {
+                    title: 'Gantz T03-T06 Digital',
+                    size: 4 * GB,
+                    volumes: { from: 3, to: 6 },
+                    tags: ['Numérique'],
+                    alsoOn: [{ indexer: 'Ygg', seeders: 9, infoUrl: null }],
+                    inBento: {
+                        seriesId: 3,
+                        name: 'Gantz',
+                        have: [5],
+                        adds: [3, 4, 6],
+                        missing: [3, 4],
+                        count: 3,
+                        coverUpdatedAt: null,
+                        coverVolumeId: null,
+                        coverVolumeVersion: null,
+                    },
+                }),
+            ],
+            'GET /downloads/files': {
+                name: 'Gantz',
+                files: [
+                    { path: 'Gantz/Gantz T03.cbz', size: GB, volume: true },
+                    { path: 'Gantz/info.nfo', size: 100, volume: false },
+                ],
+            },
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?q=Gantz');
+        expect(await screen.findByText(/^Apporte : 3/)).toBeTruthy();
+        expect(screen.getByText(/^Trous dans Bento : 3/)).toBeTruthy();
+        expect(screen.getByText('Déjà dans Bento : 5')).toBeTruthy();
+        expect(screen.getByText('Numérique')).toBeTruthy();
+        expect(screen.getByText('4 Go (~1 Go/tome)')).toBeTruthy();
+        expect(screen.getByText('aussi sur Ygg (9)')).toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Contenu' }));
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Contenu du torrent',
+        });
+        expect(
+            await within(dialog).findByText(
+                '1 tome (1 Go) · 1 autre fichier, ignoré par Bento',
+            ),
+        ).toBeTruthy();
+        expect(within(dialog).getByText('Gantz T03.cbz')).toBeTruthy();
+        expect(
+            requests.find(([, url]) => url.includes('/downloads/files'))?.[1],
+        ).toContain('guid=A');
+    });
+
+    it('filters my series, and hides one from the latest releases', async () => {
+        mockServer({
+            'GET /downloads/search': [
+                release('A', {
+                    inBento: {
+                        seriesId: 3,
+                        name: 'Gantz',
+                        have: [],
+                        adds: [],
+                        missing: [],
+                        count: 2,
+                        coverUpdatedAt: null,
+                        coverVolumeId: null,
+                        coverVolumeVersion: null,
+                    },
+                }),
+                release('OP', {
+                    title: 'One Piece T01',
+                    series: 'One Piece',
+                    seriesKey: 'one piece',
+                }),
+            ],
+            'GET /metadata/manga-news/search': [],
+            'PUT /downloads/hidden': [{ key: 'one piece', name: 'One Piece' }],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?q=');
+        expect(await screen.findByText('2 résultats · 2 séries')).toBeTruthy();
+        fireEvent.click(screen.getByRole('switch', { name: 'Mes séries' }));
+        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
+        fireEvent.click(screen.getByRole('switch', { name: 'Mes séries' }));
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Masquer One Piece' }),
+        );
+        expect(await screen.findByText(/^1 série masquée/)).toBeTruthy();
+        expect(screen.getByText('1 résultat · 1 série')).toBeTruthy();
+        expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+            series: [{ key: 'one piece', name: 'One Piece' }],
+        });
+    });
+
+    it('cleans the seedbox of the torrents already brought back', async () => {
+        const now = Date.now();
+        const akira = {
+            hash: 'a'.repeat(40),
+            name: 'Akira',
+            size: GB,
+            ratio: 1.2,
+            doneAt: now - 1000,
+            state: 'published',
+        };
+        mockServer({
+            'GET /downloads/seedbox': {
+                free: 10 * GB,
+                torrents: [
+                    akira,
+                    {
+                        hash: 'b'.repeat(40),
+                        name: 'Gantz',
+                        size: GB,
+                        ratio: 0.1,
+                        doneAt: now,
+                        state: 'draft',
+                    },
+                ],
+            },
+            'POST /downloads/seedbox/clean': { free: 11 * GB, torrents: [] },
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=sent');
+        expect(await screen.findByText('Seedbox : 10 Go libres')).toBeTruthy();
+        expect(
+            screen.getByText('2 torrents déjà rapatriés (2 Go)'),
+        ).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Faire le ménage' }),
+        );
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Ménage de la seedbox',
+        });
+        // Ratio atteint : coché ; l'autre non.
+        expect(
+            (
+                within(dialog).getByRole('checkbox', {
+                    name: /^Akira/,
+                }) as HTMLInputElement
+            ).checked,
+        ).toBe(true);
+        expect(
+            (
+                within(dialog).getByRole('checkbox', {
+                    name: /^Gantz/,
+                }) as HTMLInputElement
+            ).checked,
+        ).toBe(false);
+        fireEvent.click(
+            within(dialog).getByRole('button', { name: 'Supprimer 1 (1 Go)' }),
+        );
+        await vi.waitFor(() =>
+            expect(requests.find(([method]) => method === 'POST')?.[2]).toEqual(
+                {
+                    hashes: [akira.hash],
+                },
+            ),
+        );
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {

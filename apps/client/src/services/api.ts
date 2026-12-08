@@ -424,6 +424,23 @@ export const searchReleases = (
 /** Indexeurs de Prowlarr et leurs catégories de livres. */
 export const fetchIndexers = () => json(api.downloads.indexers.$get());
 export type ProwlarrIndexer = Awaited<ReturnType<typeof fetchIndexers>>[number];
+/** Fichiers d'un résultat, lus dans son .torrent (null : lien magnet). */
+export const fetchReleaseFiles = (guid: string) =>
+    json(api.downloads.files.$get({ query: { guid } }));
+/** Séries masquées dans les dernières sorties. */
+export const fetchHiddenSeries = () => json(api.downloads.hidden.$get());
+export type HiddenSeries = Awaited<
+    ReturnType<typeof fetchHiddenSeries>
+>[number];
+export const saveHiddenSeries = (series: HiddenSeries[]) =>
+    json(api.downloads.hidden.$put({ json: { series } }));
+/** Place libre et torrents rapatriés de la seedbox (ménage). */
+export const fetchSeedbox = () => json(api.downloads.seedbox.$get());
+export type SeedboxTorrent = Awaited<
+    ReturnType<typeof fetchSeedbox>
+>['torrents'][number];
+export const cleanSeedbox = (hashes: string[]) =>
+    json(api.downloads.seedbox.clean.$post({ json: { hashes } }));
 /** Options de recherche par défaut (catégories par indexeur, VF seule). */
 export const fetchFindOptions = () => json(api.downloads.options.$get());
 export type FindOptions = Awaited<ReturnType<typeof fetchFindOptions>>;

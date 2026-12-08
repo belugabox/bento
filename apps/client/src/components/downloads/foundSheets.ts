@@ -12,6 +12,36 @@ import type { ChosenSheet } from './SheetPicker';
  */
 export const MAX_SHEET_SEARCHES = 8;
 
+const words = (text: string) =>
+    text
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+
+/**
+ * Le nom lu dans le torrent est celui de la série suivi de ses auteurs
+ * (« Memoire Filante Sai Asai » pour « Mémoire filante », de Sai ASAI) :
+ * des sorties nomment ainsi, sans rien entre le titre et l'auteur.
+ */
+export const withAuthors = (
+    series: string,
+    title: string,
+    authors: string | undefined,
+) => {
+    const named = words(series);
+    const own = words(title);
+    const by = new Set(words(authors ?? ''));
+    const rest = named.slice(own.length);
+    return (
+        own.length > 0 &&
+        rest.length > 0 &&
+        own.every((word, i) => named[i] === word) &&
+        rest.every((word) => by.has(word))
+    );
+};
+
 /** Fiche Manga-news de même nom, trouvée par la recherche. */
 export type FoundSheet = ChosenSheet & {
     site: 'manga-news';
@@ -52,7 +82,12 @@ export const useFoundSheets = (
                 try {
                     const results = await searchMangaNews(series);
                     const match = Array.isArray(results)
-                        ? results.find((r) => sameSeriesName(r.title, series))
+                        ? (results.find((r) =>
+                              sameSeriesName(r.title, series),
+                          ) ??
+                          results.find((r) =>
+                              withAuthors(series, r.title, r.authors),
+                          ))
                         : undefined;
                     found.set(
                         key,

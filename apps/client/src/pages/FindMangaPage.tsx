@@ -24,7 +24,9 @@ import {
     IconArrowUp,
     IconBook,
     IconDownload,
+    IconEyeOff,
     IconFileSearch,
+    IconListDetails,
     IconSearch,
     IconSend,
 } from '@tabler/icons-react';
@@ -35,7 +37,9 @@ import { SOURCE_LABELS, sourceUrl } from '@server/types';
 
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
+import { FilesModal } from '@/components/downloads/FilesModal';
 import { SearchOptionsModal } from '@/components/downloads/SearchOptionsModal';
+import { SeedboxPanel } from '@/components/downloads/SeedboxPanel';
 import { SendModal } from '@/components/downloads/SendModal';
 import { SentList } from '@/components/downloads/SentList';
 import {
@@ -52,6 +56,7 @@ import {
     type ReleaseGroup,
     groupKeyOf,
     groupReleases,
+    mergeBySheet,
 } from '@/components/downloads/releaseGroups';
 import {
     RELEASE_SORTS,
@@ -77,11 +82,14 @@ import {
 import {
     type Download,
     type FindOptions,
+    type HiddenSeries,
     type ReleaseResult,
     fetchDownloads,
     fetchFindOptions,
+    fetchHiddenSeries,
     notifyDraftsChanged,
     saveFindOptions,
+    saveHiddenSeries,
     searchReleases,
     seriesCoverUrl,
 } from '@/services/api';
@@ -131,44 +139,59 @@ const bentoLabel = (inBento: NonNullable<ReleaseResult['inBento']>) =>
     `Dans Bento (${inBento.count} tome${inBento.count > 1 ? 's' : ''})`;
 
 /** Taille, seeders, leechers, date et indexeur d'un torrent. */
-const ReleaseFacts = ({ release }: { release: ReleaseResult }) => (
-    <>
-        <Text size="xs" c="dimmed">
-            {formatSize(release.size)}
-        </Text>
-        <Group gap={2} wrap="nowrap" title="Seeders">
-            <IconArrowUp size={12} />
+const ReleaseFacts = ({ release }: { release: ReleaseResult }) => {
+    // Taille d'un tome, pour comparer les packs et la qualité.
+    const count = release.volumes
+        ? release.volumes.to - release.volumes.from + 1
+        : 0;
+    return (
+        <>
             <Text size="xs" c="dimmed">
-                {release.seeders}
+                {formatSize(release.size)}
+                {count > 1 && ` (~${formatSize(release.size / count)}/tome)`}
             </Text>
-        </Group>
-        <Group gap={2} wrap="nowrap" title="Leechers">
-            <IconArrowDown size={12} />
-            <Text size="xs" c="dimmed">
-                {release.leechers}
-            </Text>
-        </Group>
-        {release.publishDate && (
-            <Text size="xs" c="dimmed">
-                {formatRelative(release.publishDate)}
-            </Text>
-        )}
-        {release.infoUrl ? (
-            <Anchor
-                size="xs"
-                href={release.infoUrl}
-                target="_blank"
-                rel="noreferrer"
-            >
-                {release.indexer}
-            </Anchor>
-        ) : (
-            <Text size="xs" c="dimmed">
-                {release.indexer}
-            </Text>
-        )}
-    </>
-);
+            <Group gap={2} wrap="nowrap" title="Seeders">
+                <IconArrowUp size={12} />
+                <Text size="xs" c="dimmed">
+                    {release.seeders}
+                </Text>
+            </Group>
+            <Group gap={2} wrap="nowrap" title="Leechers">
+                <IconArrowDown size={12} />
+                <Text size="xs" c="dimmed">
+                    {release.leechers}
+                </Text>
+            </Group>
+            {release.publishDate && (
+                <Text size="xs" c="dimmed">
+                    {formatRelative(release.publishDate)}
+                </Text>
+            )}
+            {release.infoUrl ? (
+                <Anchor
+                    size="xs"
+                    href={release.infoUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                >
+                    {release.indexer}
+                </Anchor>
+            ) : (
+                <Text size="xs" c="dimmed">
+                    {release.indexer}
+                </Text>
+            )}
+            {release.alsoOn.length > 0 && (
+                <Text size="xs" c="dimmed">
+                    aussi sur{' '}
+                    {release.alsoOn
+                        .map((other) => `${other.indexer} (${other.seeders})`)
+                        .join(', ')}
+                </Text>
+            )}
+        </>
+    );
+};
 
 /** Pastilles propres à un torrent : VF, tomes, déjà là, envoyé… */
 const ReleaseBadges = ({
@@ -194,6 +217,16 @@ const ReleaseBadges = ({
             {release.volumesLabel && (
                 <Badge size={size} color="gray" variant="light">
                     {release.volumesLabel}
+                </Badge>
+            )}
+            {release.tags.map((tag) => (
+                <Badge key={tag} size={size} color="gray" variant="outline">
+                    {tag}
+                </Badge>
+            ))}
+            {inBento && inBento.adds.length > 0 && (
+                <Badge size={size} color="teal" variant="light">
+                    Apporte : {numbersLabel(inBento.adds)}
                 </Badge>
             )}
             {inBento && (inBento.have.length > 0 || withBento) && (
@@ -223,12 +256,14 @@ const ReleaseRow = ({
     sheets,
     sent,
     onSheets,
+    onFiles,
     onDownload,
 }: {
     release: ReleaseResult;
     sheets: ChosenSheet[];
     sent: boolean;
     onSheets: () => void;
+    onFiles: () => void;
     onDownload: () => void;
 }) => (
     <Paper withBorder p="sm">
@@ -257,6 +292,14 @@ const ReleaseRow = ({
                 <SheetsButton onClick={onSheets} />
                 <Button
                     size="xs"
+                    variant="default"
+                    leftSection={<IconListDetails size={14} />}
+                    onClick={onFiles}
+                >
+                    Contenu
+                </Button>
+                <Button
+                    size="xs"
                     leftSection={<IconDownload size={14} />}
                     onClick={onDownload}
                     disabled={sent}
@@ -275,10 +318,12 @@ const ReleaseRow = ({
 const CompactRow = ({
     release,
     sent,
+    onFiles,
     onDownload,
 }: {
     release: ReleaseResult;
     sent: boolean;
+    onFiles: () => void;
     onDownload: () => void;
 }) => (
     <Group gap="sm" wrap="nowrap" py={6}>
@@ -296,6 +341,15 @@ const CompactRow = ({
                 <ReleaseFacts release={release} />
             </Group>
         </Stack>
+        <ActionIcon
+            variant="default"
+            size="lg"
+            onClick={onFiles}
+            aria-label="Contenu"
+            title="Contenu du torrent"
+        >
+            <IconListDetails size={18} />
+        </ActionIcon>
         <ActionIcon
             variant="light"
             size="lg"
@@ -405,6 +459,8 @@ const GroupItem = ({
     opened,
     isSent,
     onSheets,
+    onFiles,
+    onHide,
     onDownload,
 }: {
     group: ReleaseGroup;
@@ -417,6 +473,9 @@ const GroupItem = ({
     opened: boolean;
     isSent: (release: ReleaseResult) => boolean;
     onSheets: () => void;
+    onFiles: (release: ReleaseResult) => void;
+    /** Masquer la série dans les dernières sorties. */
+    onHide?: () => void;
     onDownload: (release: ReleaseResult) => void;
 }) => {
     // Fiches choisies : lues tout de suite ; fiche trouvée : à l'ouverture
@@ -471,6 +530,13 @@ const GroupItem = ({
                                     mieux
                                 </Text>
                             </Group>
+                            {group.inBento &&
+                                group.inBento.missing.length > 0 && (
+                                    <Text size="xs" c="dimmed">
+                                        Trous dans Bento :{' '}
+                                        {numbersLabel(group.inBento.missing)}
+                                    </Text>
+                                )}
                             {summary && <SheetFacts summary={summary} />}
                             {brief && (
                                 <Text size="xs" c="dimmed">
@@ -480,7 +546,20 @@ const GroupItem = ({
                         </Stack>
                     </Group>
                 </Accordion.Control>
-                <SheetsButton onClick={onSheets} />
+                <Group gap={4} wrap="nowrap">
+                    {onHide && (
+                        <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            onClick={onHide}
+                            aria-label={`Masquer ${group.series}`}
+                            title="Masquer dans les dernières sorties"
+                        >
+                            <IconEyeOff size={16} />
+                        </ActionIcon>
+                    )}
+                    <SheetsButton onClick={onSheets} />
+                </Group>
             </Group>
             <Accordion.Panel>
                 {sheets.length > 0 && (
@@ -494,6 +573,7 @@ const GroupItem = ({
                         <CompactRow
                             release={release}
                             sent={isSent(release)}
+                            onFiles={() => onFiles(release)}
                             onDownload={() => onDownload(release)}
                         />
                     </Box>
@@ -515,6 +595,8 @@ const ReleaseList = ({
     sheets,
     isSent,
     onSheets,
+    onFiles,
+    onHide,
     onDownload,
 }: {
     releases: ReleaseResult[];
@@ -524,6 +606,9 @@ const ReleaseList = ({
     sheets: (key: string) => ChosenSheet[];
     isSent: (release: ReleaseResult) => boolean;
     onSheets: (picking: Picking) => void;
+    onFiles: (release: ReleaseResult) => void;
+    /** Sans texte (dernières sorties) : masquer une série. */
+    onHide?: (series: { key: string; name: string }) => void;
     onDownload: (release: ReleaseResult) => void;
 }) => {
     const groups = useMemo(
@@ -538,6 +623,9 @@ const ReleaseList = ({
         groups.length === 1 ? [groups[0]!.key] : [],
     );
     const foundSheet = useFoundSheets(groups);
+    // Noms avec l'auteur (« Memoire Filante Sai Asai ») : réunis à la
+    // série de leur fiche.
+    const shownGroups = mergeBySheet(groups, foundSheet);
 
     const coverOf = (group: ReleaseGroup) =>
         group.inBento &&
@@ -556,7 +644,7 @@ const ReleaseList = ({
             <Text size="sm" c="dimmed">
                 {releases.length} résultat{releases.length > 1 ? 's' : ''}
                 {grouped &&
-                    ` · ${groups.length} série${groups.length > 1 ? 's' : ''}`}
+                    ` · ${shownGroups.length} série${shownGroups.length > 1 ? 's' : ''}`}
             </Text>
             {grouped ? (
                 <Accordion
@@ -565,7 +653,7 @@ const ReleaseList = ({
                     value={opened}
                     onChange={setOpened}
                 >
-                    {groups.map((group) => (
+                    {shownGroups.map((group) => (
                         <GroupItem
                             key={group.key}
                             group={group}
@@ -584,6 +672,16 @@ const ReleaseList = ({
                                     series: group.series,
                                 })
                             }
+                            onFiles={onFiles}
+                            onHide={
+                                onHide && !group.key.startsWith('guid:')
+                                    ? () =>
+                                          onHide({
+                                              key: group.key,
+                                              name: group.series,
+                                          })
+                                    : undefined
+                            }
                             onDownload={onDownload}
                         />
                     ))}
@@ -601,6 +699,7 @@ const ReleaseList = ({
                                 series: release.series || release.title,
                             })
                         }
+                        onFiles={() => onFiles(release)}
                         onDownload={() => onDownload(release)}
                     />
                 ))
@@ -620,12 +719,17 @@ const SearchForm = ({
     onSearch,
     onSort,
     onGroup,
+    mine,
+    onMine,
     changed,
     onOptions,
 }: {
     query: string;
     sort: ReleaseSort;
     grouped: boolean;
+    /** Seulement les séries de Bento. */
+    mine: boolean;
+    onMine: (mine: boolean) => void;
     onSearch: (text: string) => void;
     onSort: (sort: ReleaseSort) => void;
     onGroup: (grouped: boolean) => void;
@@ -673,13 +777,22 @@ const SearchForm = ({
                     />
                 </Group>
                 <Group justify="space-between" gap="xs">
-                    <Switch
-                        label="Regrouper par série"
-                        checked={grouped}
-                        onChange={(event) =>
-                            onGroup(event.currentTarget.checked)
-                        }
-                    />
+                    <Group gap="md">
+                        <Switch
+                            label="Regrouper par série"
+                            checked={grouped}
+                            onChange={(event) =>
+                                onGroup(event.currentTarget.checked)
+                            }
+                        />
+                        <Switch
+                            label="Mes séries"
+                            checked={mine}
+                            onChange={(event) =>
+                                onMine(event.currentTarget.checked)
+                            }
+                        />
+                    </Group>
                     <Button
                         size="xs"
                         variant={changed ? 'light' : 'default'}
@@ -714,6 +827,15 @@ export const FindMangaPage = () => {
     const sortParam = params.get('sort');
     const sort: ReleaseSort = isReleaseSort(sortParam) ? sortParam : 'seeders';
     const grouped = params.get('group') !== '0';
+    const mine = params.get('mine') === '1';
+    // Séries masquées dans les dernières sorties (sans texte).
+    const hiddenSeries = useQuery(fetchHiddenSeries, []);
+    const [hidden, setHidden] = useState<HiddenSeries[]>();
+    const hiddenList = useMemo(
+        () => hidden ?? hiddenSeries.data ?? [],
+        [hidden, hiddenSeries.data],
+    );
+    const [viewing, setViewing] = useState<ReleaseResult | null>(null);
     // Options par défaut (enregistrées), et celles appliquées à la visite.
     const savedOptions = useQuery(fetchFindOptions, []);
     const [defaults, setDefaults] = useState<FindOptions>();
@@ -735,13 +857,32 @@ export const FindMangaPage = () => {
     );
     // « Sorties en français seulement » : filtré ici, sans nouvelle
     // recherche.
+    // VF seule, mes séries, séries masquées : filtrés ici, sans nouvelle
+    // recherche.
+    const hiddenKeys = useMemo(
+        () => new Set(query ? [] : hiddenList.map((item) => item.key)),
+        [query, hiddenList],
+    );
+    const filtered = useMemo(
+        () =>
+            results.data?.filter(
+                (release) =>
+                    (!options?.frenchOnly || release.french) &&
+                    (!mine || release.inBento),
+            ),
+        [results.data, options?.frenchOnly, mine],
+    );
     const shown = useMemo(
         () =>
-            results.data && options?.frenchOnly
-                ? results.data.filter((release) => release.french)
-                : results.data,
-        [results.data, options?.frenchOnly],
+            filtered?.filter((release) => !hiddenKeys.has(groupKeyOf(release))),
+        [filtered, hiddenKeys],
     );
+    const hiddenCount = filtered
+        ? new Set(filtered.map(groupKeyOf).filter((key) => hiddenKeys.has(key)))
+              .size
+        : 0;
+    const saveHidden = async (list: HiddenSeries[]) =>
+        setHidden(await saveHiddenSeries(list));
     const [downloads, setDownloads] = useState<Download[]>();
     const [sheets, setSheets] = useState<SheetsByKey>({});
     // Sans choix, la fiche Manga-news de même nom trouvée pour la série.
@@ -872,6 +1013,10 @@ export const FindMangaPage = () => {
                             onGroup={(value) =>
                                 update({ group: value ? null : '0' })
                             }
+                            mine={mine}
+                            onMine={(value) =>
+                                update({ mine: value ? '1' : null })
+                            }
                         />
                         {results.error && (
                             <Alert color="red" variant="light">
@@ -891,26 +1036,48 @@ export const FindMangaPage = () => {
                                     ? `Aucun résultat pour « ${query} »`
                                     : 'Aucune sortie récente') +
                                     (results.data?.length
-                                        ? ' en français.'
+                                        ? ' avec ces filtres.'
                                         : '.')}
                             </Text>
                         ) : (
                             shown && (
-                                <ReleaseList
-                                    key={`${query}|${grouped}`}
-                                    releases={shown}
-                                    sort={sort}
-                                    grouped={grouped}
-                                    sheets={sheetsOf}
-                                    isSent={isSent}
-                                    onSheets={setPicking}
-                                    onDownload={setSending}
-                                />
+                                <>
+                                    {hiddenCount > 0 && (
+                                        <Text size="xs" c="dimmed">
+                                            {hiddenCount} série
+                                            {hiddenCount > 1 ? 's' : ''} masquée
+                                            {hiddenCount > 1 ? 's' : ''} (à
+                                            réafficher dans les options)
+                                        </Text>
+                                    )}
+                                    <ReleaseList
+                                        key={`${query}|${grouped}`}
+                                        releases={shown}
+                                        sort={sort}
+                                        grouped={grouped}
+                                        sheets={sheetsOf}
+                                        isSent={isSent}
+                                        onSheets={setPicking}
+                                        onFiles={setViewing}
+                                        onHide={
+                                            query
+                                                ? undefined
+                                                : (series) =>
+                                                      void saveHidden([
+                                                          ...hiddenList,
+                                                          series,
+                                                      ])
+                                        }
+                                        onDownload={setSending}
+                                    />
+                                </>
                             )
                         )}
                     </Stack>
                 </Tabs.Panel>
                 <Tabs.Panel value="sent">
+                    <SeedboxPanel onCleaned={reload} />
+                    <Box mt="md" />
                     <SentList
                         downloads={downloads ?? []}
                         error={status.data.error}
@@ -927,7 +1094,12 @@ export const FindMangaPage = () => {
                 onSaveDefaults={async (next) =>
                     setDefaults(await saveFindOptions(next))
                 }
+                hidden={hiddenList}
+                onUnhide={(key) =>
+                    saveHidden(hiddenList.filter((item) => item.key !== key))
+                }
             />
+            <FilesModal release={viewing} onClose={() => setViewing(null)} />
             <SheetPicker
                 opened={!!picking}
                 series={picking?.series ?? ''}
