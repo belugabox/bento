@@ -10,10 +10,8 @@ import {
     Divider,
     Group,
     Loader,
-    Paper,
     Select,
     Stack,
-    Switch,
     Tabs,
     Text,
     TextInput,
@@ -70,7 +68,6 @@ import {
     RELEASE_SORTS,
     type ReleaseSort,
     isReleaseSort,
-    sortReleases,
 } from '@/components/downloads/releaseSort';
 import { cachedSearch } from '@/components/downloads/searchCache';
 import {
@@ -266,7 +263,6 @@ const ReleaseBadges = ({
     );
 };
 
-/** Un torrent, dans la liste sans regroupement. */
 /**
  * Envoi direct à Transmission, sans confirmation : la place libre est
  * vérifiée par le serveur, l'issue dite par une notification.
@@ -309,59 +305,6 @@ const SendButton = ({
         </Button>
     );
 };
-
-const ReleaseRow = ({
-    release,
-    sheets,
-    sent,
-    onSheets,
-    onFiles,
-    onDownload,
-}: {
-    release: ReleaseResult;
-    sheets: ChosenSheet[];
-    sent: boolean;
-    onSheets: () => void;
-    onFiles: () => void;
-    onDownload: () => Promise<void>;
-}) => (
-    <Paper withBorder p="sm">
-        <Stack gap={6}>
-            <Text fw={500} style={{ overflowWrap: 'anywhere' }}>
-                {release.title}
-            </Text>
-            <Group gap={6}>
-                {release.series && (
-                    <Text size="sm" c="dimmed">
-                        {release.series}
-                    </Text>
-                )}
-                <ReleaseBadges
-                    release={release}
-                    sent={sent}
-                    size="sm"
-                    withBento
-                />
-            </Group>
-            <Group gap="sm">
-                <ReleaseFacts release={release} />
-            </Group>
-            <SheetLinks sheets={sheets} />
-            <Group gap="xs" justify="flex-end">
-                <SheetsButton onClick={onSheets} />
-                <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<IconListDetails size={14} />}
-                    onClick={onFiles}
-                >
-                    Contenu
-                </Button>
-                <SendButton sent={sent} onDownload={onDownload} />
-            </Group>
-        </Stack>
-    </Paper>
-);
 
 /**
  * Un torrent dans le groupe de sa série : deux lignes courtes (titre coupé,
@@ -632,10 +575,16 @@ const GroupItem = ({
     );
 };
 
-const fills = (release: ReleaseResult) => !!release.inBento?.fills.length;
+/**
+ * Rang d'un torrent dans les dernières sorties : ce qui comble un tome
+ * manquant d'une série de Bento, puis ce qui lui apporte un tome nouveau
+ * (paru depuis la fiche), puis le reste.
+ */
+const bringRank = (release: ReleaseResult) =>
+    release.inBento?.fills.length ? 0 : release.inBento?.adds.length ? 1 : 2;
 
 /**
- * Résultats, par série (repliées, sauf une série seule) ou en liste.
+ * Résultats, par série (repliées, sauf une série seule).
  * Couvertures : celle de Bento, sinon celle de la fiche choisie (ou
  * trouvée sur Manga-news).
  */
@@ -643,7 +592,6 @@ const ReleaseList = ({
     releases,
     sort,
     preferDigital,
-    grouped,
     sheets,
     isSent,
     onSheets,
@@ -651,7 +599,7 @@ const ReleaseList = ({
     onHide,
     query,
     onSearch,
-    fillsFirst,
+    bringsFirst,
     onComplete,
     onDownload,
 }: {
@@ -659,7 +607,6 @@ const ReleaseList = ({
     sort: ReleaseSort;
     /** Numérique avant scan, à égalité. */
     preferDigital: boolean;
-    grouped: boolean;
     /** Fiches choisies par série (sans choix : celle trouvée). */
     sheets: (key: string) => ChosenSheet[];
     isSent: (release: ReleaseResult) => boolean;
@@ -670,26 +617,19 @@ const ReleaseList = ({
     /** Recherche en cours, et nouvelle recherche par le nom d'une série. */
     query: string;
     onSearch: (text: string) => void;
-    /** Les torrents qui comblent des tomes manquants en tête. */
-    fillsFirst: boolean;
+    /** Ce qui apporte des tomes aux séries de Bento en tête. */
+    bringsFirst: boolean;
     onComplete: (seriesId: number, series: string) => void;
     onDownload: (release: ReleaseResult) => Promise<void>;
 }) => {
     const groups = useMemo(() => {
-        const all = grouped ? groupReleases(releases, sort, preferDigital) : [];
-        return fillsFirst
-            ? [
-                  ...all.filter((g) => g.releases.some(fills)),
-                  ...all.filter((g) => !g.releases.some(fills)),
-              ]
-            : all;
-    }, [releases, sort, preferDigital, grouped, fillsFirst]);
-    const sorted = useMemo(() => {
-        const all = grouped ? [] : sortReleases(releases, sort, preferDigital);
-        return fillsFirst
-            ? [...all.filter(fills), ...all.filter((r) => !fills(r))]
-            : all;
-    }, [releases, sort, preferDigital, grouped, fillsFirst]);
+        const all = groupReleases(releases, sort, preferDigital);
+        if (!bringsFirst) return all;
+        // Tri stable : l'ordre choisi est gardé dans chaque rang.
+        const rank = (group: ReleaseGroup) =>
+            Math.min(...group.releases.map(bringRank));
+        return [...all].sort((a, b) => rank(a) - rank(b));
+    }, [releases, sort, preferDigital, bringsFirst]);
     const [opened, setOpened] = useState<string[]>(() =>
         groups.length === 1 ? [groups[0]!.key] : [],
     );
@@ -726,126 +666,99 @@ const ReleaseList = ({
         <Stack gap="sm">
             <Text size="sm" c="dimmed">
                 {releases.length} résultat{releases.length > 1 ? 's' : ''}
-                {grouped &&
-                    ` · ${shownGroups.length} série${shownGroups.length > 1 ? 's' : ''}`}
+                {` · ${shownGroups.length} série${shownGroups.length > 1 ? 's' : ''}`}
             </Text>
-            {grouped ? (
-                <Accordion
-                    multiple
-                    variant="separated"
-                    value={opened}
-                    onChange={setOpened}
-                >
-                    {shownGroups.map((group, index) => (
-                        <Fragment key={group.key}>
-                            {index === moreAt && (
-                                <Button
-                                    variant="light"
-                                    fullWidth
-                                    my="xs"
-                                    leftSection={<IconListSearch size={16} />}
-                                    loading={pending > 0}
-                                    onClick={() =>
-                                        setCount((n) => n + MAX_SHEET_SEARCHES)
-                                    }
-                                >
-                                    Compléter{' '}
-                                    {Math.min(remaining, MAX_SHEET_SEARCHES)}{' '}
-                                    série
-                                    {Math.min(remaining, MAX_SHEET_SEARCHES) > 1
-                                        ? 's'
-                                        : ''}{' '}
-                                    de plus
-                                </Button>
-                            )}
-                            <GroupItem
-                                key={group.key}
-                                group={group}
-                                cover={coverOf(group) || undefined}
-                                sheets={sheets(group.key)}
-                                found={
-                                    sheets(group.key)[0] ===
-                                    foundSheet(group.key)
-                                        ? foundSheet(group.key)
-                                        : undefined
+            <Accordion
+                multiple
+                variant="separated"
+                value={opened}
+                onChange={setOpened}
+            >
+                {shownGroups.map((group, index) => (
+                    <Fragment key={group.key}>
+                        {index === moreAt && (
+                            <Button
+                                variant="light"
+                                fullWidth
+                                my="xs"
+                                leftSection={<IconListSearch size={16} />}
+                                loading={pending > 0}
+                                onClick={() =>
+                                    setCount((n) => n + MAX_SHEET_SEARCHES)
                                 }
-                                opened={opened.includes(group.key)}
-                                isSent={isSent}
-                                onSheets={() =>
-                                    onSheets({
-                                        key: group.key,
-                                        series: group.series,
-                                    })
-                                }
-                                onFiles={onFiles}
-                                onHide={
-                                    onHide && !group.key.startsWith('guid:')
-                                        ? () =>
-                                              onHide({
-                                                  key: group.key,
-                                                  name: group.series,
-                                              })
-                                        : undefined
-                                }
-                                onSearch={
-                                    !group.key.startsWith('guid:') &&
-                                    searchText(group.series).toLowerCase() !==
-                                        searchText(query).toLowerCase()
-                                        ? () =>
-                                              onSearch(searchText(group.series))
-                                        : undefined
-                                }
-                                onComplete={
-                                    group.inBento &&
-                                    group.inBento.missing.length > 0
-                                        ? () =>
-                                              onComplete(
-                                                  group.inBento!.seriesId,
-                                                  group.inBento!.name,
-                                              )
-                                        : undefined
-                                }
-                                onDownload={onDownload}
-                            />
-                        </Fragment>
-                    ))}
-                </Accordion>
-            ) : (
-                sorted.map((release) => (
-                    <ReleaseRow
-                        key={release.guid}
-                        release={release}
-                        sheets={sheets(groupKeyOf(release))}
-                        sent={isSent(release)}
-                        onSheets={() =>
-                            onSheets({
-                                key: groupKeyOf(release),
-                                series: release.series || release.title,
-                            })
-                        }
-                        onFiles={() => onFiles(release)}
-                        onDownload={() => onDownload(release)}
-                    />
-                ))
-            )}
+                            >
+                                Compléter{' '}
+                                {Math.min(remaining, MAX_SHEET_SEARCHES)} série
+                                {Math.min(remaining, MAX_SHEET_SEARCHES) > 1
+                                    ? 's'
+                                    : ''}{' '}
+                                de plus
+                            </Button>
+                        )}
+                        <GroupItem
+                            key={group.key}
+                            group={group}
+                            cover={coverOf(group) || undefined}
+                            sheets={sheets(group.key)}
+                            found={
+                                sheets(group.key)[0] === foundSheet(group.key)
+                                    ? foundSheet(group.key)
+                                    : undefined
+                            }
+                            opened={opened.includes(group.key)}
+                            isSent={isSent}
+                            onSheets={() =>
+                                onSheets({
+                                    key: group.key,
+                                    series: group.series,
+                                })
+                            }
+                            onFiles={onFiles}
+                            onHide={
+                                onHide && !group.key.startsWith('guid:')
+                                    ? () =>
+                                          onHide({
+                                              key: group.key,
+                                              name: group.series,
+                                          })
+                                    : undefined
+                            }
+                            onSearch={
+                                !group.key.startsWith('guid:') &&
+                                searchText(group.series).toLowerCase() !==
+                                    searchText(query).toLowerCase()
+                                    ? () => onSearch(searchText(group.series))
+                                    : undefined
+                            }
+                            onComplete={
+                                group.inBento &&
+                                group.inBento.missing.length > 0
+                                    ? () =>
+                                          onComplete(
+                                              group.inBento!.seriesId,
+                                              group.inBento!.name,
+                                          )
+                                    : undefined
+                            }
+                            onDownload={onDownload}
+                        />
+                    </Fragment>
+                ))}
+            </Accordion>
         </Stack>
     );
 };
 
 /**
- * Champ de recherche, tri et regroupement. Le texte tapé reste ici : la
+ * Champ de recherche, tri et options. Le texte tapé reste ici : la
  * page (et ses résultats) ne se redessine qu'à la recherche.
  */
 const SearchForm = ({
     query,
     volume,
     sort,
-    grouped,
     onSearch,
     onSort,
-    onGroup,
-    mine,
-    onMine,
     changed,
     onOptions,
     recent,
@@ -856,13 +769,8 @@ const SearchForm = ({
     /** Tome cherché (« 12 »), ou vide. */
     volume: string;
     sort: ReleaseSort;
-    grouped: boolean;
-    /** Seulement les séries de Bento. */
-    mine: boolean;
-    onMine: (mine: boolean) => void;
     onSearch: (text: string, volume: string) => void;
     onSort: (sort: ReleaseSort) => void;
-    onGroup: (grouped: boolean) => void;
     /** Options de recherche autres que celles par défaut. */
     changed: boolean;
     onOptions: () => void;
@@ -925,23 +833,7 @@ const SearchForm = ({
                         w={140}
                     />
                 </Group>
-                <Group justify="space-between" gap="xs">
-                    <Group gap="md">
-                        <Switch
-                            label="Regrouper par série"
-                            checked={grouped}
-                            onChange={(event) =>
-                                onGroup(event.currentTarget.checked)
-                            }
-                        />
-                        <Switch
-                            label="Mes séries"
-                            checked={mine}
-                            onChange={(event) =>
-                                onMine(event.currentTarget.checked)
-                            }
-                        />
-                    </Group>
+                <Group justify="flex-end" gap="xs">
                     <Button
                         size="xs"
                         variant={changed ? 'light' : 'default'}
@@ -965,7 +857,7 @@ const SearchForm = ({
  * « Trouver des mangas » (admin) : recherche dans Prowlarr, résultats
  * regroupés par série (couverture, fiches Manga-news et Bedetheque), envoi
  * à Transmission, puis « Envoyés » jusqu'au brouillon (rapatrié par
- * beluga-box). Recherche, tri, regroupement et onglet restent dans
+ * beluga-box). Recherche, tri et onglet restent dans
  * l'adresse.
  */
 export const FindMangaPage = () => {
@@ -989,8 +881,6 @@ export const FindMangaPage = () => {
     const query = params.get('q');
     const sortParam = params.get('sort');
     const sort: ReleaseSort = isReleaseSort(sortParam) ? sortParam : 'seeders';
-    const grouped = params.get('group') !== '0';
-    const mine = params.get('mine') === '1';
     // Tome cherché : seuls les torrents qui le contiennent.
     const volumeParam = params.get('tome') ?? '';
     const volume = /^\d{1,4}$/.test(volumeParam)
@@ -1033,12 +923,10 @@ export const FindMangaPage = () => {
     const filtered = useMemo(
         () =>
             options &&
-            results.data?.filter(
-                (release) =>
-                    keepRelease(release, options, now, volume) &&
-                    (!mine || release.inBento),
+            results.data?.filter((release) =>
+                keepRelease(release, options, now, volume),
             ),
-        [results.data, options, now, volume, mine],
+        [results.data, options, now, volume],
     );
     const shown = useMemo(
         () =>
@@ -1206,7 +1094,6 @@ export const FindMangaPage = () => {
                         <SearchForm
                             query={query ?? ''}
                             sort={sort}
-                            grouped={grouped}
                             volume={volumeParam}
                             onSearch={(text, tome) =>
                                 // Une nouvelle recherche quitte « Compléter ».
@@ -1231,13 +1118,6 @@ export const FindMangaPage = () => {
                                 !sameOptions(options, defaultOptions)
                             }
                             onOptions={() => setEditingOptions(true)}
-                            onGroup={(value) =>
-                                update({ group: value ? null : '0' })
-                            }
-                            mine={mine}
-                            onMine={(value) =>
-                                update({ mine: value ? '1' : null })
-                            }
                         />
                         {results.error && (
                             <Alert color="red" variant="light">
@@ -1292,11 +1172,10 @@ export const FindMangaPage = () => {
                                         </Text>
                                     )}
                                     <ReleaseList
-                                        key={`${query}|${grouped}`}
+                                        key={query ?? ''}
                                         releases={shown}
                                         sort={sort}
                                         preferDigital={!!options?.preferDigital}
-                                        grouped={grouped}
                                         sheets={sheetsOf}
                                         isSent={isSent}
                                         onSheets={setPicking}
@@ -1322,7 +1201,7 @@ export const FindMangaPage = () => {
                                             );
                                             window.scrollTo({ top: 0 });
                                         }}
-                                        fillsFirst={!query}
+                                        bringsFirst={!query}
                                         onComplete={(seriesId, series) => {
                                             update(
                                                 {

@@ -120,7 +120,7 @@ describe('FindMangaPage', () => {
         expect(await screen.findByText(/ne sont pas configurés/)).toBeTruthy();
     });
 
-    it('lists the results, the most shared and French first, without groups', async () => {
+    it('lists the torrents of a series, the most shared and French first', async () => {
         mockServer({
             'GET /downloads/search': [
                 release('A', { seeders: 4 }),
@@ -145,12 +145,13 @@ describe('FindMangaPage', () => {
             ],
             'GET /downloads': { enabled: true, error: null, downloads: [] },
         });
-        show('/find?q=Gantz&group=0');
-        expect(await screen.findByText('3 résultats')).toBeTruthy();
+        show('/find?q=Gantz');
+        // Une seule série : ouverte d'office.
+        expect(await screen.findByText('3 résultats · 1 série')).toBeTruthy();
         expect(
             screen.getAllByText(/^Gantz [ABC]$/).map((t) => t.textContent),
         ).toEqual(['Gantz C', 'Gantz B', 'Gantz A']);
-        expect(screen.getByText('VF')).toBeTruthy();
+        expect(screen.getAllByText('VF').length).toBeGreaterThan(0);
         expect(screen.getByText('T01–T05')).toBeTruthy();
         expect(screen.getByText('Déjà dans Bento : 1, 2')).toBeTruthy();
         expect(screen.getByText('Dans Transmission')).toBeTruthy();
@@ -510,8 +511,8 @@ describe('FindMangaPage', () => {
             requests
                 .filter(([, url]) => url.includes('/downloads/search'))
                 .map(([, url]) => decodeURIComponent(url.split('?')[1]!));
-        show('/find?q=Gantz&group=0');
-        expect(await screen.findByText('2 résultats')).toBeTruthy();
+        show('/find?q=Gantz');
+        expect(await screen.findByText('2 résultats · 1 série')).toBeTruthy();
         // Options par défaut enregistrées : Torrent9 cherché aussi.
         expect(searches()).toEqual(['q=Gantz&categories=4:113570']);
 
@@ -580,7 +581,7 @@ describe('FindMangaPage', () => {
             categories: { '5': [107103] },
             frenchOnly: true,
         });
-        expect(await screen.findByText('1 résultat')).toBeTruthy();
+        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Options' })).toBeTruthy();
     });
 
@@ -610,8 +611,8 @@ describe('FindMangaPage', () => {
             ],
             'GET /downloads': { enabled: true, error: null, downloads: [] },
         });
-        show('/find?q=Gantz&group=0&tome=3');
-        expect(await screen.findByText('1 résultat')).toBeTruthy();
+        show('/find?q=Gantz&tome=3');
+        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
         expect(screen.getByText('Gantz T01-T05')).toBeTruthy();
         expect(
             (screen.getByRole('textbox', { name: 'Tome' }) as HTMLInputElement)
@@ -712,7 +713,7 @@ describe('FindMangaPage', () => {
         expect(await screen.findByText('4 résultats · 1 série')).toBeTruthy();
     });
 
-    it('puts what fills a missing volume first in the latest releases', async () => {
+    it('puts what brings volumes to my series first in the latest releases', async () => {
         const gantz = {
             seriesId: 3,
             name: 'Gantz',
@@ -733,6 +734,21 @@ describe('FindMangaPage', () => {
                     seriesKey: 'akira',
                     seeders: 50,
                 }),
+                // Un tome paru depuis la fiche : apporte, sans combler.
+                release('B', {
+                    title: 'Berserk T42',
+                    series: 'Berserk',
+                    seriesKey: 'berserk',
+                    seeders: 9,
+                    inBento: {
+                        ...gantz,
+                        seriesId: 4,
+                        name: 'Berserk',
+                        adds: [42],
+                        missing: [],
+                        fills: [],
+                    },
+                }),
                 release('G', {
                     title: 'Gantz T12',
                     seeders: 1,
@@ -742,11 +758,13 @@ describe('FindMangaPage', () => {
             'GET /downloads': { enabled: true, error: null, downloads: [] },
             'GET /metadata/manga-news/search': [],
         });
-        show('/find?q=&group=0');
-        expect(await screen.findByText('Comble : 12')).toBeTruthy();
+        show('/find?q=');
+        expect(await screen.findByText('3 résultats · 3 séries')).toBeTruthy();
         expect(
-            screen.getAllByText(/^(Akira|Gantz) T/).map((t) => t.textContent),
-        ).toEqual(['Gantz T12', 'Akira T01']);
+            screen
+                .getAllByRole('button', { name: /^(Akira|Berserk|Gantz)$/ })
+                .map((b) => b.getAttribute('aria-label')),
+        ).toEqual(['Gantz', 'Berserk', 'Akira']);
     });
 
     it('shows what a torrent brings, its quality and its files', async () => {
@@ -804,7 +822,7 @@ describe('FindMangaPage', () => {
         ).toContain('guid=A');
     });
 
-    it('filters my series, and hides one from the latest releases', async () => {
+    it('hides a series from the latest releases', async () => {
         mockServer({
             'GET /downloads/search': [
                 release('A', {
@@ -833,9 +851,6 @@ describe('FindMangaPage', () => {
         });
         show('/find?q=');
         expect(await screen.findByText('2 résultats · 2 séries')).toBeTruthy();
-        fireEvent.click(screen.getByRole('switch', { name: 'Mes séries' }));
-        expect(await screen.findByText('1 résultat · 1 série')).toBeTruthy();
-        fireEvent.click(screen.getByRole('switch', { name: 'Mes séries' }));
         fireEvent.click(
             await screen.findByRole('button', { name: 'Masquer One Piece' }),
         );
