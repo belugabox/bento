@@ -225,14 +225,20 @@ describe('results', () => {
         await ctx.scanner.scan(ctx.library.id);
         const { downloads } = service([
             release('g', 'Gantz T01-T06 FRENCH Digital [1600x2500] CBZ'),
+            release('h', 'Gantz T02 FRENCH'),
+            release('i', 'Gantz Integrale'),
+            release('j', 'Akira T01'),
         ]);
-        const [result] = await downloads.search('Gantz');
+        const [result, ...others] = await downloads.search('Gantz');
         expect(result!.inBento).toMatchObject({
             have: [1, 2, 5],
             adds: [3, 4, 6],
             missing: [3, 4],
         });
         expect(result!.tags).toEqual(['Numérique', '1600×2500', 'CBZ']);
+        // Apporte-t-il quelque chose ? Non, on ne sait pas, oui (hors Bento).
+        expect(result!.useful).toBe(true);
+        expect(others.map((r) => r.useful)).toEqual([false, null, true]);
     });
 
     it("lists a torrent's files, read once for the sending", async () => {
@@ -530,8 +536,21 @@ describe('routes', () => {
         expect(await (await options()).json()).toEqual({
             categories: {},
             frenchOnly: false,
+            minSeeders: 0,
+            readableOnly: false,
+            usefulOnly: false,
+            maxAgeDays: null,
+            preferDigital: false,
         });
-        const saved = { categories: { '2': [7000] }, frenchOnly: true };
+        const saved = {
+            categories: { '2': [7000] },
+            frenchOnly: true,
+            minSeeders: 1,
+            readableOnly: true,
+            usefulOnly: true,
+            maxAgeDays: 30,
+            preferDigital: true,
+        };
         expect((await options(saved)).status).toBe(200);
         expect(await (await options()).json()).toEqual(saved);
         expect(

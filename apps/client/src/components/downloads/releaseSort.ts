@@ -17,11 +17,24 @@ export const isReleaseSort = (value: string | null): value is ReleaseSort =>
 const dateOf = (release: ReleaseResult) =>
     release.publishDate ? Date.parse(release.publishDate) || 0 : 0;
 
+// Numérique, puis sans mention, puis scan.
+const quality = (release: ReleaseResult) =>
+    release.tags.includes('Numérique')
+        ? 0
+        : release.tags.includes('Scan')
+          ? 2
+          : 1;
+
 /**
  * Résultats triés : les plus partagés, les plus récents ou les plus gros
- * d'abord, ou par nom ; le français passe devant à égalité.
+ * d'abord, ou par nom ; à égalité, le numérique avant le scan
+ * (`preferDigital`), puis le français.
  */
-export const sortReleases = (releases: ReleaseResult[], sort: ReleaseSort) => {
+export const sortReleases = (
+    releases: ReleaseResult[],
+    sort: ReleaseSort,
+    preferDigital = false,
+) => {
     const key = (a: ReleaseResult, b: ReleaseResult) => {
         switch (sort) {
             case 'seeders':
@@ -35,6 +48,9 @@ export const sortReleases = (releases: ReleaseResult[], sort: ReleaseSort) => {
         }
     };
     return [...releases].sort(
-        (a, b) => key(a, b) || Number(b.french) - Number(a.french),
+        (a, b) =>
+            key(a, b) ||
+            (preferDigital ? quality(a) - quality(b) : 0) ||
+            Number(b.french) - Number(a.french),
     );
 };

@@ -86,9 +86,10 @@ export const mergeBySheet = (
 export const groupReleases = (
     releases: ReleaseResult[],
     sort: ReleaseSort,
+    preferDigital = false,
 ): ReleaseGroup[] => {
     const groups = new Map<string, ReleaseResult[]>();
-    for (const release of sortReleases(releases, sort)) {
+    for (const release of sortReleases(releases, sort, preferDigital)) {
         const key = groupKeyOf(release);
         groups.set(key, [...(groups.get(key) ?? []), release]);
     }

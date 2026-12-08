@@ -46,11 +46,26 @@ const ARCHIVE = /\.(cbz|cbr|pdf)$/i;
 export type FindOptions = {
     categories: Record<string, number[]>;
     frenchOnly: boolean;
+    /** Seeders au moins (0 : tous). */
+    minSeeders: number;
+    /** Sans les torrents d'un format que Bento ne lit pas (EPUB seul). */
+    readableOnly: boolean;
+    /** Sans les torrents dont Bento a déjà tous les tomes. */
+    usefulOnly: boolean;
+    /** Sorties de moins de N jours (null : toutes). */
+    maxAgeDays: number | null;
+    /** « Numérique » avant « Scan » à égalité. */
+    preferDigital: boolean;
 };
 
 export const DEFAULT_FIND_OPTIONS: FindOptions = {
     categories: {},
     frenchOnly: false,
+    minSeeders: 0,
+    readableOnly: false,
+    usefulOnly: false,
+    maxAgeDays: null,
+    preferDigital: false,
 };
 
 const OPTIONS_KEY = 'findOptions';
@@ -305,6 +320,13 @@ export class Downloads {
                     ? saved.categories
                     : {},
             frenchOnly: saved?.frenchOnly === true,
+            minSeeders:
+                typeof saved?.minSeeders === 'number' ? saved.minSeeders : 0,
+            readableOnly: saved?.readableOnly === true,
+            usefulOnly: saved?.usefulOnly === true,
+            maxAgeDays:
+                typeof saved?.maxAgeDays === 'number' ? saved.maxAgeDays : null,
+            preferDigital: saved?.preferDigital === true,
         };
     };
 
@@ -457,6 +479,13 @@ export class Downloads {
                           ...match.cover,
                       }
                     : null,
+                // Apporte au moins un tome à Bento (null : on ne sait pas,
+                // tomes sans numéro, hors-séries…).
+                useful: !match
+                    ? true
+                    : info.volumes && !info.kind
+                      ? adds.length > 0
+                      : null,
                 inTransmission:
                     (!!release.infoHash &&
                         inTransmission.hashes.has(release.infoHash)) ||

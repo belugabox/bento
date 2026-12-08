@@ -55,6 +55,7 @@ import {
     searchable,
     useFoundSheets,
 } from '@/components/downloads/foundSheets';
+import { keepRelease } from '@/components/downloads/releaseFilters';
 import {
     type ReleaseGroup,
     groupKeyOf,
@@ -650,6 +651,7 @@ const GroupItem = ({
 const ReleaseList = ({
     releases,
     sort,
+    preferDigital,
     grouped,
     sheets,
     isSent,
@@ -662,6 +664,8 @@ const ReleaseList = ({
 }: {
     releases: ReleaseResult[];
     sort: ReleaseSort;
+    /** Numérique avant scan, à égalité. */
+    preferDigital: boolean;
     grouped: boolean;
     /** Fiches choisies par série (sans choix : celle trouvée). */
     sheets: (key: string) => ChosenSheet[];
@@ -676,12 +680,12 @@ const ReleaseList = ({
     onDownload: (release: ReleaseResult) => Promise<void>;
 }) => {
     const groups = useMemo(
-        () => (grouped ? groupReleases(releases, sort) : []),
-        [releases, sort, grouped],
+        () => (grouped ? groupReleases(releases, sort, preferDigital) : []),
+        [releases, sort, preferDigital, grouped],
     );
     const sorted = useMemo(
-        () => (grouped ? [] : sortReleases(releases, sort)),
-        [releases, sort, grouped],
+        () => (grouped ? [] : sortReleases(releases, sort, preferDigital)),
+        [releases, sort, preferDigital, grouped],
     );
     const [opened, setOpened] = useState<string[]>(() =>
         groups.length === 1 ? [groups[0]!.key] : [],
@@ -821,6 +825,7 @@ const ReleaseList = ({
  */
 const SearchForm = ({
     query,
+    volume,
     sort,
     grouped,
     onSearch,
@@ -832,12 +837,14 @@ const SearchForm = ({
     onOptions,
 }: {
     query: string;
+    /** Tome cherché (« 12 »), ou vide. */
+    volume: string;
     sort: ReleaseSort;
     grouped: boolean;
     /** Seulement les séries de Bento. */
     mine: boolean;
     onMine: (mine: boolean) => void;
-    onSearch: (text: string) => void;
+    onSearch: (text: string, volume: string) => void;
     onSort: (sort: ReleaseSort) => void;
     onGroup: (grouped: boolean) => void;
     /** Options de recherche autres que celles par défaut. */
@@ -845,12 +852,14 @@ const SearchForm = ({
     onOptions: () => void;
 }) => {
     const [text, setText] = useState(query);
+    const [tome, setTome] = useState(volume);
     useEffect(() => setText(query), [query]);
+    useEffect(() => setTome(volume), [volume]);
     return (
         <form
             onSubmit={(event) => {
                 event.preventDefault();
-                onSearch(text.trim());
+                onSearch(text.trim(), tome.trim());
             }}
         >
             <Stack gap="xs">
@@ -862,6 +871,19 @@ const SearchForm = ({
                         onChange={(event) => setText(event.currentTarget.value)}
                         style={{ flex: 1, minWidth: 200 }}
                         autoFocus={!query}
+                    />
+                    <TextInput
+                        label="Tome"
+                        placeholder="12"
+                        inputMode="numeric"
+                        value={tome}
+                        onChange={(event) =>
+                            setTome(
+                                event.currentTarget.value.replace(/\D/g, ''),
+                            )
+                        }
+                        title="Seulement les torrents qui contiennent ce tome"
+                        w={70}
                     />
                     <Button
                         type="submit"
@@ -935,6 +957,11 @@ export const FindMangaPage = () => {
     const sort: ReleaseSort = isReleaseSort(sortParam) ? sortParam : 'seeders';
     const grouped = params.get('group') !== '0';
     const mine = params.get('mine') === '1';
+    // Tome cherché : seuls les torrents qui le contiennent.
+    const volumeParam = params.get('tome') ?? '';
+    const volume = /^\d{1,4}$/.test(volumeParam)
+        ? Number(volumeParam)
+        : undefined;
     // Séries masquées dans les dernières sorties (sans texte).
     const hiddenSeries = useQuery(fetchHiddenSeries, []);
     const [hidden, setHidden] = useState<HiddenSeries[]>();
@@ -962,22 +989,22 @@ export const FindMangaPage = () => {
         // Les options ne relancent que les choix envoyés à Prowlarr.
         [query, options && JSON.stringify(options.categories)],
     );
-    // « Sorties en français seulement » : filtré ici, sans nouvelle
-    // recherche.
-    // VF seule, mes séries, séries masquées : filtrés ici, sans nouvelle
-    // recherche.
+    // Filtres des options, tome, mes séries, séries masquées : appliqués
+    // ici, sans nouvelle recherche.
+    const [now] = useState(() => Date.now());
     const hiddenKeys = useMemo(
         () => new Set(query ? [] : hiddenList.map((item) => item.key)),
         [query, hiddenList],
     );
     const filtered = useMemo(
         () =>
+            options &&
             results.data?.filter(
                 (release) =>
-                    (!options?.frenchOnly || release.french) &&
+                    keepRelease(release, options, now, volume) &&
                     (!mine || release.inBento),
             ),
-        [results.data, options?.frenchOnly, mine],
+        [results.data, options, now, volume, mine],
     );
     const shown = useMemo(
         () =>
@@ -1125,7 +1152,10 @@ export const FindMangaPage = () => {
                             query={query ?? ''}
                             sort={sort}
                             grouped={grouped}
-                            onSearch={(text) => update({ q: text })}
+                            volume={volumeParam}
+                            onSearch={(text, tome) =>
+                                update({ q: text, tome: tome || null })
+                            }
                             onSort={(value) =>
                                 update({
                                     sort: value !== 'seeders' ? value : null,
@@ -1181,6 +1211,7 @@ export const FindMangaPage = () => {
                                         key={`${query}|${grouped}`}
                                         releases={shown}
                                         sort={sort}
+                                        preferDigital={!!options?.preferDigital}
                                         grouped={grouped}
                                         sheets={sheetsOf}
                                         isSent={isSent}
@@ -1197,7 +1228,7 @@ export const FindMangaPage = () => {
                                         }
                                         query={query ?? ''}
                                         onSearch={(text) => {
-                                            update({ q: text });
+                                            update({ q: text, tome: null });
                                             window.scrollTo({ top: 0 });
                                         }}
                                         onDownload={send}

@@ -26,6 +26,7 @@ const release = (
     inBento: null,
     tags: [],
     alsoOn: [],
+    useful: true,
     inTransmission: false,
     sent: false,
     ...more,

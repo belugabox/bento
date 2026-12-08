@@ -43,6 +43,17 @@ const findOptionsSchema = z.object({
         z.array(z.number().int().positive()).max(50),
     ),
     frenchOnly: z.boolean(),
+    minSeeders: z.number().int().min(0).max(100_000).default(0),
+    readableOnly: z.boolean().default(false),
+    usefulOnly: z.boolean().default(false),
+    maxAgeDays: z
+        .number()
+        .int()
+        .positive()
+        .max(36_500)
+        .nullable()
+        .default(null),
+    preferDigital: z.boolean().default(false),
 });
 
 export const createDownloadsRoutes = (downloads?: Downloads) => {

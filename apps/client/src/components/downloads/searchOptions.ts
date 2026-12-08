@@ -1,10 +1,31 @@
 import type { FindOptions, ProwlarrIndexer } from '@/services/api';
 
-/** Réglages d'origine : chaque indexeur dans ses catégories par défaut. */
+/** Options autres que les catégories : filtres et ordre des résultats. */
+export type FindFilters = Omit<FindOptions, 'categories'>;
+
+/**
+ * Réglages d'origine : chaque indexeur dans ses catégories par défaut,
+ * aucun filtre.
+ */
 export const ORIGINAL_FIND_OPTIONS: FindOptions = {
     categories: {},
     frenchOnly: false,
+    minSeeders: 0,
+    readableOnly: false,
+    usefulOnly: false,
+    maxAgeDays: null,
+    preferDigital: false,
 };
+
+const FILTER_KEYS = Object.keys(ORIGINAL_FIND_OPTIONS).filter(
+    (key) => key !== 'categories',
+) as (keyof FindFilters)[];
+
+/** Les filtres d'options (sans les catégories). */
+export const filtersOf = (options: FindOptions): FindFilters =>
+    Object.fromEntries(
+        FILTER_KEYS.map((key) => [key, options[key]]),
+    ) as FindFilters;
 
 /** Catégories cherchées dans un indexeur. */
 export const categoriesOf = (indexer: ProwlarrIndexer, options: FindOptions) =>
@@ -20,7 +41,7 @@ const sameIds = (a: number[], b: number[]) =>
 export const compactOptions = (
     indexers: ProwlarrIndexer[],
     chosen: Record<string, number[]>,
-    frenchOnly: boolean,
+    filters: FindFilters,
 ): FindOptions => ({
     categories: Object.fromEntries(
         indexers.flatMap((indexer) => {
@@ -30,12 +51,12 @@ export const compactOptions = (
                 : [[String(indexer.id), [...ids].sort((a, b) => a - b)]];
         }),
     ),
-    frenchOnly,
+    ...filters,
 });
 
 /** Mêmes options (l'ordre des catégories ne compte pas). */
 export const sameOptions = (a: FindOptions, b: FindOptions) => {
-    if (a.frenchOnly !== b.frenchOnly) return false;
+    if (FILTER_KEYS.some((key) => a[key] !== b[key])) return false;
     const keys = new Set([
         ...Object.keys(a.categories),
         ...Object.keys(b.categories),

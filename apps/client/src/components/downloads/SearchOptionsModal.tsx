@@ -5,6 +5,8 @@ import {
     Group,
     Loader,
     Modal,
+    NumberInput,
+    SegmentedControl,
     Stack,
     Switch,
     Text,
@@ -20,10 +22,100 @@ import {
 import { useQuery } from '@/services/useQuery';
 
 import {
+    type FindFilters,
     ORIGINAL_FIND_OPTIONS,
     categoriesOf,
     compactOptions,
+    filtersOf,
 } from './searchOptions';
+
+// Ancienneté des sorties gardées, en jours (« Toutes » : aucune limite).
+const AGES = [
+    { value: 'all', label: 'Toutes' },
+    { value: '7', label: '7 jours' },
+    { value: '30', label: '30 jours' },
+    { value: '365', label: '1 an' },
+];
+
+/** Filtres des résultats, et l'ordre à égalité. */
+const FiltersForm = ({
+    filters,
+    onChange,
+}: {
+    filters: FindFilters;
+    onChange: (filters: FindFilters) => void;
+}) => {
+    const set = (changes: Partial<FindFilters>) =>
+        onChange({ ...filters, ...changes });
+    return (
+        <Stack gap="sm">
+            <Text size="sm" fw={500}>
+                Résultats
+            </Text>
+            <Switch
+                label="Sorties en français seulement"
+                checked={filters.frenchOnly}
+                onChange={(event) =>
+                    set({ frenchOnly: event.currentTarget.checked })
+                }
+            />
+            <Switch
+                label="Formats lisibles par Bento seulement"
+                description="Sans les torrents EPUB (CBZ, CBR et PDF gardés, comme ceux dont le nom ne dit rien)."
+                checked={filters.readableOnly}
+                onChange={(event) =>
+                    set({ readableOnly: event.currentTarget.checked })
+                }
+            />
+            <Switch
+                label="Seulement ce qui apporte des tomes"
+                description="Sans les torrents dont Bento a déjà tous les tomes."
+                checked={filters.usefulOnly}
+                onChange={(event) =>
+                    set({ usefulOnly: event.currentTarget.checked })
+                }
+            />
+            <Switch
+                label="Numérique avant scan"
+                description="À égalité dans le tri choisi."
+                checked={filters.preferDigital}
+                onChange={(event) =>
+                    set({ preferDigital: event.currentTarget.checked })
+                }
+            />
+            <NumberInput
+                label="Seeders au moins"
+                min={0}
+                max={100_000}
+                allowDecimal={false}
+                allowNegative={false}
+                value={filters.minSeeders}
+                onChange={(value) =>
+                    set({ minSeeders: typeof value === 'number' ? value : 0 })
+                }
+                w={160}
+            />
+            <Stack gap={4}>
+                <Text size="sm" fw={500}>
+                    Sorties de moins de
+                </Text>
+                <SegmentedControl
+                    data={AGES}
+                    value={
+                        filters.maxAgeDays === null
+                            ? 'all'
+                            : String(filters.maxAgeDays)
+                    }
+                    onChange={(value) =>
+                        set({
+                            maxAgeDays: value === 'all' ? null : Number(value),
+                        })
+                    }
+                />
+            </Stack>
+        </Stack>
+    );
+};
 
 // Catégories Newznab des livres, en français.
 const STANDARD_NAMES: Record<number, string> = {
@@ -123,7 +215,7 @@ const OptionsForm = ({
 }) => {
     const indexers = useQuery(fetchIndexers, []);
     const [chosen, setChosen] = useState<Chosen | null>(null);
-    const [frenchOnly, setFrenchOnly] = useState(options.frenchOnly);
+    const [filters, setFilters] = useState(() => filtersOf(options));
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string>();
 
@@ -136,10 +228,10 @@ const OptionsForm = ({
     const reset = (to: FindOptions) => {
         if (!indexers.data) return;
         setChosen(chosenFrom(indexers.data, to));
-        setFrenchOnly(to.frenchOnly);
+        setFilters(filtersOf(to));
     };
     const current = () =>
-        compactOptions(indexers.data ?? [], chosen ?? {}, frenchOnly);
+        compactOptions(indexers.data ?? [], chosen ?? {}, filters);
 
     return (
         <Stack>
@@ -170,11 +262,7 @@ const OptionsForm = ({
                     ))}
                 </Stack>
             )}
-            <Switch
-                label="Sorties en français seulement"
-                checked={frenchOnly}
-                onChange={(event) => setFrenchOnly(event.currentTarget.checked)}
-            />
+            <FiltersForm filters={filters} onChange={setFilters} />
             {hidden.length > 0 && (
                 <Stack gap={4}>
                     <Text size="sm" fw={500}>

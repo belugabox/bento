@@ -25,6 +25,7 @@ const release = (
     inBento: null,
     tags: [],
     alsoOn: [],
+    useful: true,
     inTransmission: false,
     sent: false,
     ...more,
@@ -44,6 +45,24 @@ describe('sortReleases', () => {
             'c',
             'a',
             'b',
+        ]);
+    });
+
+    it('puts digital before scan when equal, on request', () => {
+        const scans = [
+            release('scan', { tags: ['Scan'] }),
+            release('plain'),
+            release('digital', { tags: ['Numérique'] }),
+        ];
+        expect(order(sortReleases(scans, 'seeders'))).toEqual([
+            'scan',
+            'plain',
+            'digital',
+        ]);
+        expect(order(sortReleases(scans, 'seeders', true))).toEqual([
+            'digital',
+            'plain',
+            'scan',
         ]);
     });
 

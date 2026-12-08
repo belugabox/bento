@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearFoundSheets } from '@/components/downloads/foundSheets';
+import { ORIGINAL_FIND_OPTIONS } from '@/components/downloads/searchOptions';
 import { clearSheetDetails } from '@/components/downloads/sheetDetails';
 import type { Download, ReleaseResult } from '@/services/api';
 
@@ -32,6 +33,7 @@ const release = (
     inBento: null,
     tags: [],
     alsoOn: [],
+    useful: true,
     inTransmission: false,
     sent: false,
     ...more,
@@ -63,10 +65,8 @@ const mockServer = (given: Record<string, unknown>) => {
     // Options par défaut : les réglages d'origine.
     const answers: Record<string, unknown> = {
         ...given,
-        'GET /downloads/options': given['GET /downloads/options'] ?? {
-            categories: {},
-            frenchOnly: false,
-        },
+        'GET /downloads/options':
+            given['GET /downloads/options'] ?? ORIGINAL_FIND_OPTIONS,
         'GET /downloads/hidden': given['GET /downloads/hidden'] ?? [],
         'GET /downloads/seedbox': given['GET /downloads/seedbox'] ?? {
             free: null,
@@ -436,8 +436,8 @@ describe('FindMangaPage', () => {
     it('applies options for this visit, or saves them as defaults', async () => {
         mockServer({
             'GET /downloads/options': {
+                ...ORIGINAL_FIND_OPTIONS,
                 categories: { '4': [113570] },
-                frenchOnly: false,
             },
             'GET /downloads/indexers': [
                 {
@@ -471,6 +471,7 @@ describe('FindMangaPage', () => {
             ],
             'GET /downloads': { enabled: true, error: null, downloads: [] },
             'PUT /downloads/options': {
+                ...ORIGINAL_FIND_OPTIONS,
                 categories: { '5': [107103] },
                 frenchOnly: true,
             },
@@ -545,11 +546,47 @@ describe('FindMangaPage', () => {
             expect(searches().at(-1)).toBe('q=Gantz&categories=5:107103'),
         );
         expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+            ...ORIGINAL_FIND_OPTIONS,
             categories: { '5': [107103] },
             frenchOnly: true,
         });
         expect(await screen.findByText('1 résultat')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Options' })).toBeTruthy();
+    });
+
+    it('filters by seeders, format, what Bento lacks, age and volume', async () => {
+        const recent = new Date(Date.now() - 2 * 86_400_000).toISOString();
+        mockServer({
+            'GET /downloads/options': {
+                ...ORIGINAL_FIND_OPTIONS,
+                minSeeders: 1,
+                readableOnly: true,
+                usefulOnly: true,
+                maxAgeDays: 30,
+            },
+            'GET /downloads/search': [
+                release('dead', { seeders: 0, publishDate: recent }),
+                release('epub', { tags: ['EPUB'], publishDate: recent }),
+                release('have', { useful: false, publishDate: recent }),
+                release('old', { publishDate: '2020-01-01T00:00:00Z' }),
+                release('T01-T02', {
+                    volumes: { from: 1, to: 2 },
+                    publishDate: recent,
+                }),
+                release('T01-T05', {
+                    volumes: { from: 1, to: 5 },
+                    publishDate: recent,
+                }),
+            ],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?q=Gantz&group=0&tome=3');
+        expect(await screen.findByText('1 résultat')).toBeTruthy();
+        expect(screen.getByText('Gantz T01-T05')).toBeTruthy();
+        expect(
+            (screen.getByRole('textbox', { name: 'Tome' }) as HTMLInputElement)
+                .value,
+        ).toBe('3');
     });
 
     it('shows what a torrent brings, its quality and its files', async () => {
