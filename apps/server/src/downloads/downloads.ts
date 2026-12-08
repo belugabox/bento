@@ -2,7 +2,13 @@ import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { stat } from 'node:fs/promises';
 
 import type { Db } from '../db';
-import { downloads, libraries, series, volumes } from '../db/schema';
+import {
+    downloads,
+    libraries,
+    series,
+    settings as settingsTable,
+    volumes,
+} from '../db/schema';
 import { coverVolumeSql } from '../library/catalog';
 import { draftSettingsOf, saveDraftSettings } from '../library/draftSettings';
 import { DRAFT_FOLDER, draftGroupOf, resolveInLibrary } from '../library/paths';
@@ -14,7 +20,7 @@ import {
 } from '../metadata/sourceLink';
 import { badRequest, notFound } from '../tools/errors';
 import type { Logger } from '../tools/logger';
-import type { Prowlarr, Release, SearchOptions } from './prowlarr';
+import type { Prowlarr, Release } from './prowlarr';
 import { parseRelease, volumesLabel } from './releaseNames';
 import {
     TORRENT_STATUS,
@@ -30,6 +36,23 @@ const WATCH_INTERVAL_MS = 60_000;
 /** Étiquette des torrents envoyés par Bento. */
 export const BENTO_LABEL = 'bento';
 const ARCHIVE = /\.(cbz|cbr|pdf)$/i;
+
+/**
+ * Options de recherche enregistrées par défaut : catégories cherchées par
+ * indexeur (absent : celles de l'indexeur par défaut ; vide : indexeur non
+ * cherché), sorties en français seules.
+ */
+export type FindOptions = {
+    categories: Record<string, number[]>;
+    frenchOnly: boolean;
+};
+
+export const DEFAULT_FIND_OPTIONS: FindOptions = {
+    categories: {},
+    frenchOnly: false,
+};
+
+const OPTIONS_KEY = 'findOptions';
 
 export type DownloadsOptions = {
     /** Catégorie beluga-box : étiquette `type:<type>`, rapatriée dans `_draft`. */
@@ -205,13 +228,88 @@ export class Downloads {
     /** Indexeurs de Prowlarr et leurs catégories, pour les options. */
     indexers = () => this.prowlarr.indexers();
 
+    /** Options de recherche par défaut (les mêmes sur tous les appareils). */
+    findOptions = (): FindOptions => {
+        const row = this.db
+            .select()
+            .from(settingsTable)
+            .where(eq(settingsTable.key, OPTIONS_KEY))
+            .get();
+        const saved = row?.value as Partial<FindOptions> | undefined;
+        return {
+            categories:
+                saved?.categories && typeof saved.categories === 'object'
+                    ? saved.categories
+                    : {},
+            frenchOnly: saved?.frenchOnly === true,
+        };
+    };
+
+    saveFindOptions = (options: FindOptions) => {
+        this.db
+            .insert(settingsTable)
+            .values({ key: OPTIONS_KEY, value: options })
+            .onConflictDoUpdate({
+                target: settingsTable.key,
+                set: { value: options },
+            })
+            .run();
+        return options;
+    };
+
+    /**
+     * Torrents de chaque indexeur, dans ses catégories : celles de
+     * `categories` (par identifiant d'indexeur), sinon les siennes par
+     * défaut. Sans texte : les dernières sorties. Un indexeur en panne
+     * n'empêche pas les autres de répondre.
+     */
+    private searchIndexers = async (
+        text: string,
+        categories: Record<string, number[]> = {},
+    ) => {
+        const plan = (await this.prowlarr.indexers())
+            .map((indexer) => ({
+                indexer,
+                categories: categories[indexer.id] ?? indexer.defaultCategories,
+            }))
+            .filter((step) => step.categories.length > 0);
+        const answers = await Promise.allSettled(
+            plan.map((step) =>
+                this.prowlarr.search(text, {
+                    indexerIds: [step.indexer.id],
+                    categories: step.categories,
+                }),
+            ),
+        );
+        const failed = answers.flatMap((answer, index) =>
+            answer.status === 'rejected'
+                ? [{ name: plan[index]!.indexer.name, error: answer.reason }]
+                : [],
+        );
+        for (const { name, error } of failed) {
+            this.logger.warn(`Prowlarr, ${name} : ${(error as Error).message}`);
+        }
+        if (plan.length > 0 && failed.length === plan.length) {
+            throw failed[0]!.error;
+        }
+        const byGuid = new Map<string, Release>();
+        for (const answer of answers) {
+            if (answer.status !== 'fulfilled') continue;
+            for (const release of answer.value) {
+                if (!byGuid.has(release.guid))
+                    byGuid.set(release.guid, release);
+            }
+        }
+        return [...byGuid.values()];
+    };
+
     /**
      * Résultats de Prowlarr, avec ce que Bento en sait. Sans texte : les
-     * dernières sorties de la catégorie.
+     * dernières sorties.
      */
-    search = async (query: string, options: SearchOptions = {}) => {
+    search = async (query: string, categories?: Record<string, number[]>) => {
         const text = query.trim();
-        const releases = await this.prowlarr.search(text, options);
+        const releases = await this.searchIndexers(text, categories);
         this.remember(releases);
         const library = this.library();
         const known = this.librarySeries(library.id);

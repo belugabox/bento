@@ -20,12 +20,30 @@ const NOT_CONFIGURED =
  * Transmission et suivi. Sans les deux services, seul `GET /` répond
  * (`enabled: false`).
  */
-// « 3,5 » → [3, 5].
-const idList = z
+// Catégories par indexeur : « 3:107030;4:;5:107102,107103 » (4 : non
+// cherché).
+const categoriesParam = z
     .string()
-    .regex(/^\d{1,9}(,\d{1,9}){0,99}$/)
-    .transform((text) => text.split(',').map(Number))
+    .regex(
+        /^\d{1,9}:(\d{1,9}(,\d{1,9}){0,49})?(;\d{1,9}:(\d{1,9}(,\d{1,9}){0,49})?){0,49}$/,
+    )
+    .transform((text) =>
+        Object.fromEntries(
+            text.split(';').map((part) => {
+                const [indexer, list] = part.split(':');
+                return [indexer!, list ? list.split(',').map(Number) : []];
+            }),
+        ),
+    )
     .optional();
+
+const findOptionsSchema = z.object({
+    categories: z.record(
+        z.string().regex(/^\d{1,9}$/),
+        z.array(z.number().int().positive()).max(50),
+    ),
+    frenchOnly: z.boolean(),
+});
 
 export const createDownloadsRoutes = (downloads?: Downloads) => {
     const service = () => {
@@ -53,20 +71,20 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
                 'query',
                 z.object({
                     q: z.string().max(200),
-                    // Identifiants séparés par des virgules ; absents : tous.
-                    indexers: idList,
-                    categories: idList,
+                    categories: categoriesParam,
                 }),
             ),
             async (c) => {
-                const { q, indexers, categories } = c.req.valid('query');
-                return c.json(
-                    await service().search(q, {
-                        indexerIds: indexers,
-                        categories,
-                    }),
-                );
+                const { q, categories } = c.req.valid('query');
+                return c.json(await service().search(q, categories));
             },
+        )
+        .get('/options', requireAdmin, (c) => c.json(service().findOptions()))
+        .put(
+            '/options',
+            requireAdmin,
+            zValidator('json', findOptionsSchema),
+            (c) => c.json(service().saveFindOptions(c.req.valid('json'))),
         )
         .get('/indexers', requireAdmin, async (c) =>
             c.json(await service().indexers()),

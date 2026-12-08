@@ -60,9 +60,8 @@ import {
     sortReleases,
 } from '@/components/downloads/releaseSort';
 import {
-    changedOptions,
-    loadSearchOptions,
-    saveSearchOptions,
+    ORIGINAL_FIND_OPTIONS,
+    sameOptions,
 } from '@/components/downloads/searchOptions';
 import {
     type SheetSummary,
@@ -77,9 +76,12 @@ import {
 } from '@/components/format';
 import {
     type Download,
+    type FindOptions,
     type ReleaseResult,
     fetchDownloads,
+    fetchFindOptions,
     notifyDraftsChanged,
+    saveFindOptions,
     searchReleases,
     seriesCoverUrl,
 } from '@/services/api';
@@ -627,8 +629,8 @@ const SearchForm = ({
     onSearch: (text: string) => void;
     onSort: (sort: ReleaseSort) => void;
     onGroup: (grouped: boolean) => void;
-    /** Options de recherche changées (indexeurs, catégories, VF). */
-    changed: number;
+    /** Options de recherche autres que celles par défaut. */
+    changed: boolean;
     onOptions: () => void;
 }) => {
     const [text, setText] = useState(query);
@@ -682,16 +684,14 @@ const SearchForm = ({
                         size="xs"
                         variant={changed ? 'light' : 'default'}
                         leftSection={<IconAdjustments size={14} />}
-                        rightSection={
-                            changed ? (
-                                <Badge size="xs" circle>
-                                    {changed}
-                                </Badge>
-                            ) : null
-                        }
                         onClick={onOptions}
+                        title={
+                            changed
+                                ? 'Options changées pour cette visite'
+                                : undefined
+                        }
                     >
-                        Options
+                        {changed ? 'Options (changées)' : 'Options'}
                     </Button>
                 </Group>
             </Stack>
@@ -714,25 +714,33 @@ export const FindMangaPage = () => {
     const sortParam = params.get('sort');
     const sort: ReleaseSort = isReleaseSort(sortParam) ? sortParam : 'seeders';
     const grouped = params.get('group') !== '0';
-    const [options, setOptions] = useState(loadSearchOptions);
+    // Options par défaut (enregistrées), et celles appliquées à la visite.
+    const savedOptions = useQuery(fetchFindOptions, []);
+    const [defaults, setDefaults] = useState<FindOptions>();
+    const [applied, setApplied] = useState<FindOptions>();
+    const defaultOptions =
+        defaults ??
+        savedOptions.data ??
+        (savedOptions.error ? ORIGINAL_FIND_OPTIONS : undefined);
+    const options = applied ?? defaultOptions;
     const [editingOptions, setEditingOptions] = useState(false);
     const status = useQuery(fetchDownloads, []);
     const results = useQuery(
         () =>
-            query !== null
-                ? searchReleases(query, options)
+            query !== null && options
+                ? searchReleases(query, options.categories)
                 : Promise.resolve(null),
         // Les options ne relancent que les choix envoyés à Prowlarr.
-        [query, options.indexers.join(), options.categories.join()],
+        [query, options && JSON.stringify(options.categories)],
     );
     // « Sorties en français seulement » : filtré ici, sans nouvelle
     // recherche.
     const shown = useMemo(
         () =>
-            results.data && options.frenchOnly
+            results.data && options?.frenchOnly
                 ? results.data.filter((release) => release.french)
                 : results.data,
-        [results.data, options.frenchOnly],
+        [results.data, options?.frenchOnly],
     );
     const [downloads, setDownloads] = useState<Download[]>();
     const [sheets, setSheets] = useState<SheetsByKey>({});
@@ -855,7 +863,11 @@ export const FindMangaPage = () => {
                                     sort: value !== 'seeders' ? value : null,
                                 })
                             }
-                            changed={changedOptions(options)}
+                            changed={
+                                !!options &&
+                                !!defaultOptions &&
+                                !sameOptions(options, defaultOptions)
+                            }
                             onOptions={() => setEditingOptions(true)}
                             onGroup={(value) =>
                                 update({ group: value ? null : '0' })
@@ -866,7 +878,7 @@ export const FindMangaPage = () => {
                                 {results.error.message}
                             </Alert>
                         )}
-                        {results.loading && query !== null ? (
+                        {(results.loading || !options) && query !== null ? (
                             <Group justify="center" p="md">
                                 <Loader size="sm" />
                                 <Text size="sm" c="dimmed">
@@ -907,13 +919,14 @@ export const FindMangaPage = () => {
                 </Tabs.Panel>
             </Tabs>
             <SearchOptionsModal
-                opened={editingOptions}
-                options={options}
+                opened={editingOptions && !!options}
+                options={options ?? ORIGINAL_FIND_OPTIONS}
+                defaults={defaultOptions ?? ORIGINAL_FIND_OPTIONS}
                 onClose={() => setEditingOptions(false)}
-                onApply={(next) => {
-                    saveSearchOptions(next);
-                    setOptions(next);
-                }}
+                onApply={setApplied}
+                onSaveDefaults={async (next) =>
+                    setDefaults(await saveFindOptions(next))
+                }
             />
             <SheetPicker
                 opened={!!picking}

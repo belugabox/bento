@@ -56,8 +56,16 @@ const download = (id: number, more: Partial<Download> = {}): Download => ({
 // Requêtes envoyées : [méthode, adresse, corps].
 let requests: [string, string, unknown][] = [];
 
-const mockServer = (answers: Record<string, unknown>) => {
+const mockServer = (given: Record<string, unknown>) => {
     requests = [];
+    // Options par défaut : les réglages d'origine.
+    const answers: Record<string, unknown> = {
+        ...given,
+        'GET /downloads/options': given['GET /downloads/options'] ?? {
+            categories: {},
+            frenchOnly: false,
+        },
+    };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         const url = String(input);
         const method = init?.method ?? 'GET';
@@ -91,7 +99,6 @@ afterEach(() => {
     vi.restoreAllMocks();
     clearFoundSheets();
     clearSheetDetails();
-    localStorage.clear();
 });
 
 describe('FindMangaPage', () => {
@@ -266,24 +273,36 @@ describe('FindMangaPage', () => {
         ).toMatch(/\/downloads\/search\?q=$/);
     });
 
-    it('changes the search options: indexers, categories, French only', async () => {
+    it('applies options for this visit, or saves them as defaults', async () => {
         mockServer({
+            'GET /downloads/options': {
+                categories: { '4': [113570] },
+                frenchOnly: false,
+            },
             'GET /downloads/indexers': [
                 {
                     id: 3,
                     name: 'C411',
                     categories: [
                         { id: 7000, name: 'Books' },
-                        { id: 7030, name: 'Books/Comics' },
+                        { id: 107030, name: 'BDs & Comics & Manga' },
                     ],
+                    defaultCategories: [107030],
+                },
+                {
+                    id: 4,
+                    name: 'Torrent9',
+                    categories: [{ id: 113570, name: 'Books' }],
+                    defaultCategories: [],
                 },
                 {
                     id: 5,
                     name: 'YggReborn',
                     categories: [
-                        { id: 7000, name: 'Books' },
+                        { id: 107102, name: 'Books/Bandes dessinées' },
                         { id: 107103, name: 'Books/Mangas' },
                     ],
+                    defaultCategories: [107102, 107103],
                 },
             ],
             'GET /downloads/search': [
@@ -291,46 +310,86 @@ describe('FindMangaPage', () => {
                 release('B'),
             ],
             'GET /downloads': { enabled: true, error: null, downloads: [] },
+            'PUT /downloads/options': {
+                categories: { '5': [107103] },
+                frenchOnly: true,
+            },
         });
+        const searches = () =>
+            requests
+                .filter(([, url]) => url.includes('/downloads/search'))
+                .map(([, url]) => decodeURIComponent(url.split('?')[1]!));
         show('/find?q=Gantz&group=0');
         expect(await screen.findByText('2 résultats')).toBeTruthy();
+        // Options par défaut enregistrées : Torrent9 cherché aussi.
+        expect(searches()).toEqual(['q=Gantz&categories=4:113570']);
+
         fireEvent.click(screen.getByRole('button', { name: 'Options' }));
         const dialog = await screen.findByRole('dialog', {
             name: 'Options de recherche',
         });
+        expect(
+            (
+                (await within(dialog).findByRole('checkbox', {
+                    name: 'Torrent9',
+                })) as HTMLInputElement
+            ).checked,
+        ).toBe(true);
+        expect(
+            within(dialog).getByText(/Aucune catégorie manga ou BD/),
+        ).toBeTruthy();
+        // C411 sans sa catégorie BD : plus cherché.
         fireEvent.click(
-            await within(dialog).findByRole('checkbox', { name: 'C411' }),
-        );
-        fireEvent.click(
-            within(dialog).getByRole('radio', { name: 'Choisies' }),
-        );
-        fireEvent.click(
-            within(dialog).getByRole('checkbox', { name: 'Books/Mangas' }),
-        );
-        expect(within(dialog).getByText('BD et comics')).toBeTruthy();
-        fireEvent.click(
-            within(dialog).getByRole('switch', {
-                name: 'Sorties en français seulement',
+            within(dialog).getByRole('checkbox', {
+                name: 'BDs & Comics & Manga',
             }),
         );
         fireEvent.click(
             within(dialog).getByRole('button', { name: 'Appliquer' }),
         );
-
         await vi.waitFor(() =>
-            expect(
-                requests
-                    .filter(([, url]) => url.includes('/downloads/search'))
-                    .at(-1)?.[1],
-            ).toContain('indexers=5&categories=107103'),
-        );
-        expect(await screen.findByText('1 résultat')).toBeTruthy();
-        expect(JSON.parse(localStorage.getItem('bento:find-options')!)).toEqual(
-            { indexers: [5], categories: [107103], frenchOnly: true },
+            expect(searches().at(-1)).toBe('q=Gantz&categories=3:;4:113570'),
         );
         expect(
-            screen.getByRole('button', { name: /Options/ }).textContent,
-        ).toBe('Options3');
+            await screen.findByRole('button', { name: 'Options (changées)' }),
+        ).toBeTruthy();
+
+        // Réglages d'origine, Ygg sans BD, VF seule : par défaut.
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Options (changées)' }),
+        );
+        const again = await screen.findByRole('dialog', {
+            name: 'Options de recherche',
+        });
+        fireEvent.click(
+            await within(again).findByRole('button', {
+                name: "Réglages d'origine",
+            }),
+        );
+        fireEvent.click(
+            within(again).getByRole('checkbox', {
+                name: 'Books/Bandes dessinées',
+            }),
+        );
+        fireEvent.click(
+            within(again).getByRole('switch', {
+                name: 'Sorties en français seulement',
+            }),
+        );
+        fireEvent.click(
+            within(again).getByRole('button', {
+                name: 'Enregistrer par défaut',
+            }),
+        );
+        await vi.waitFor(() =>
+            expect(searches().at(-1)).toBe('q=Gantz&categories=5:107103'),
+        );
+        expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+            categories: { '5': [107103] },
+            frenchOnly: true,
+        });
+        expect(await screen.findByText('1 résultat')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Options' })).toBeTruthy();
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {

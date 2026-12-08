@@ -4,12 +4,11 @@ import { badGateway } from '../tools/errors';
 const SEARCH_TIMEOUT_MS = 60_000;
 const TORRENT_TIMEOUT_MS = 30_000;
 // Livres (Newznab 7000) et ses sous-catégories : la catégorie Mangas de
-// beluga-box.
+// beluga-box ; recherche sans catégorie choisie.
 export const BOOK_CATEGORY = 7000;
-// Bandes dessinées (Newznab « Books/Comics ») : avec les catégories
-// « Manga » des indexeurs, celles des dernières sorties (sans texte, 7000
-// rendrait surtout des romans).
-export const COMICS_CATEGORY = 7030;
+// Catégories cherchées par défaut : mangas, BD et comics (7000 rendrait
+// surtout des romans, et la presse sans texte).
+const COMICS_NAME = /manga|bd|bande|comic/i;
 // Catégories propres à un indexeur qui sont des livres (« Books/Mangas »,
 // « BDs & Comics & Manga ») ; pas les livres audio ni l'érotisme.
 const BOOK_NAME = /book|livre|manga|bd|bande|comic|presse|mag/i;
@@ -46,6 +45,11 @@ export type ProwlarrIndexerInfo = {
     id: number;
     name: string;
     categories: { id: number; name: string }[];
+    /**
+     * Cherchées par défaut : ses catégories mangas, BD et comics (les
+     * siennes d'abord) ; aucune (indexeur non cherché) s'il n'en a pas.
+     */
+    defaultCategories: number[];
 };
 
 /** Indexeurs et catégories d'une recherche ; vides : le choix par défaut. */
@@ -180,10 +184,17 @@ export class Prowlarr {
                     }
                 };
                 visit(indexer.capabilities?.categories, false);
+                const comics = categories.filter((c) =>
+                    COMICS_NAME.test(c.name),
+                );
+                const own = comics.filter((c) => c.id >= 100000);
                 return {
                     id: indexer.id!,
                     name: indexer.name || `Indexeur ${indexer.id}`,
                     categories,
+                    defaultCategories: (own.length ? own : comics).map(
+                        (c) => c.id,
+                    ),
                 };
             });
         this.indexerList = { list, at: Date.now() };
@@ -191,19 +202,8 @@ export class Prowlarr {
     };
 
     /**
-     * Catégories propres aux indexeurs dont le nom dit « Manga » ; aucune si
-     * Prowlarr ne les donne pas.
-     */
-    private mangaCategoryIds = async () =>
-        (await this.indexers().catch(() => []))
-            .flatMap((indexer) => indexer.categories)
-            .filter((category) => /manga/i.test(category.name))
-            .map((category) => category.id);
-
-    /**
-     * Torrents pour `query` : par défaut, la catégorie Livres ; sans texte,
-     * les dernières sorties des catégories BD et Manga. `options` choisit
-     * les indexeurs et les catégories.
+     * Torrents pour `query` (vide : les dernières sorties), dans les
+     * indexeurs et catégories de `options` (par défaut : tous, Livres).
      */
     search = async (
         query: string,
@@ -213,9 +213,7 @@ export class Prowlarr {
         address.searchParams.set('query', query);
         const categories = options.categories?.length
             ? options.categories
-            : query
-              ? [BOOK_CATEGORY]
-              : [COMICS_CATEGORY, ...(await this.mangaCategoryIds())];
+            : [BOOK_CATEGORY];
         for (const category of new Set(categories)) {
             address.searchParams.append('categories', String(category));
         }

@@ -1,53 +1,48 @@
-/**
- * Options de « Trouver des mangas », gardées sur l'appareil : indexeurs et
- * catégories de Prowlarr (vides : tous, et les catégories par défaut du
- * serveur), et les sorties en français seules.
- */
-export type SearchOptions = {
-    indexers: number[];
-    categories: number[];
-    frenchOnly: boolean;
-};
+import type { FindOptions, ProwlarrIndexer } from '@/services/api';
 
-export const DEFAULT_SEARCH_OPTIONS: SearchOptions = {
-    indexers: [],
-    categories: [],
+/** Réglages d'origine : chaque indexeur dans ses catégories par défaut. */
+export const ORIGINAL_FIND_OPTIONS: FindOptions = {
+    categories: {},
     frenchOnly: false,
 };
 
-const KEY = 'bento:find-options';
+/** Catégories cherchées dans un indexeur. */
+export const categoriesOf = (indexer: ProwlarrIndexer, options: FindOptions) =>
+    options.categories[indexer.id] ?? indexer.defaultCategories;
 
-const ids = (value: unknown) =>
-    Array.isArray(value)
-        ? value.filter((v): v is number => Number.isInteger(v) && v > 0)
-        : [];
+const sameIds = (a: number[], b: number[]) =>
+    a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
-export const loadSearchOptions = (): SearchOptions => {
-    try {
-        const saved = JSON.parse(
-            localStorage.getItem(KEY) ?? 'null',
-        ) as Partial<SearchOptions> | null;
-        if (!saved || typeof saved !== 'object') return DEFAULT_SEARCH_OPTIONS;
-        return {
-            indexers: ids(saved.indexers),
-            categories: ids(saved.categories),
-            frenchOnly: saved.frenchOnly === true,
-        };
-    } catch {
-        return DEFAULT_SEARCH_OPTIONS;
-    }
+/**
+ * Options à garder : seuls les indexeurs dont les catégories diffèrent des
+ * leurs par défaut (un nouvel indexeur de Prowlarr prendra les siennes).
+ */
+export const compactOptions = (
+    indexers: ProwlarrIndexer[],
+    chosen: Record<string, number[]>,
+    frenchOnly: boolean,
+): FindOptions => ({
+    categories: Object.fromEntries(
+        indexers.flatMap((indexer) => {
+            const ids = chosen[indexer.id] ?? indexer.defaultCategories;
+            return sameIds(ids, indexer.defaultCategories)
+                ? []
+                : [[String(indexer.id), [...ids].sort((a, b) => a - b)]];
+        }),
+    ),
+    frenchOnly,
+});
+
+/** Mêmes options (l'ordre des catégories ne compte pas). */
+export const sameOptions = (a: FindOptions, b: FindOptions) => {
+    if (a.frenchOnly !== b.frenchOnly) return false;
+    const keys = new Set([
+        ...Object.keys(a.categories),
+        ...Object.keys(b.categories),
+    ]);
+    return [...keys].every((key) => {
+        const left = a.categories[key];
+        const right = b.categories[key];
+        return left && right ? sameIds(left, right) : left === right;
+    });
 };
-
-export const saveSearchOptions = (options: SearchOptions) => {
-    try {
-        localStorage.setItem(KEY, JSON.stringify(options));
-    } catch {
-        // Stockage plein ou refusé : les options valent pour cette page.
-    }
-};
-
-/** Nombre d'options changées (pastille du bouton). */
-export const changedOptions = (options: SearchOptions) =>
-    (options.indexers.length ? 1 : 0) +
-    (options.categories.length ? 1 : 0) +
-    (options.frenchOnly ? 1 : 0);

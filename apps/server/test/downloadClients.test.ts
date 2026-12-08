@@ -64,56 +64,6 @@ describe('Prowlarr', () => {
         });
     });
 
-    it('searches the latest comics and mangas without text', async () => {
-        const site = fake((url) =>
-            url.includes('/api/v1/indexer')
-                ? json([
-                      {
-                          id: 1,
-                          name: 'Ygg',
-                          enable: true,
-                          capabilities: {
-                              categories: [
-                                  {
-                                      id: 7000,
-                                      name: 'Books',
-                                      subCategories: [
-                                          { id: 107103, name: 'Books/Mangas' },
-                                          { id: 107101, name: 'Books/Presse' },
-                                      ],
-                                  },
-                              ],
-                          },
-                      },
-                      {
-                          id: 2,
-                          name: 'Off',
-                          enable: false,
-                          capabilities: {
-                              categories: [{ id: 109999, name: 'Manga' }],
-                          },
-                      },
-                  ])
-                : json([release]),
-        );
-        const prowlarr = new Prowlarr(
-            'http://prowlarr:9696',
-            'secret',
-            site.fn,
-        );
-        expect(await prowlarr.search('')).toHaveLength(1);
-        await prowlarr.search('');
-        const searches = site.calls
-            .map(([address]) => new URL(String(address)))
-            .filter((url) => url.pathname === '/api/v1/search');
-        expect(searches[0]!.searchParams.getAll('categories')).toEqual([
-            '7030',
-            '107103',
-        ]);
-        // Catégories des indexeurs relues une fois.
-        expect(site.calls).toHaveLength(3);
-    });
-
     it('lists the torrent indexers with their book categories', async () => {
         const site = fake(() =>
             json([
@@ -156,8 +106,23 @@ describe('Prowlarr', () => {
                     { id: 7030, name: 'Books/Comics' },
                     { id: 107030, name: 'BDs & Comics & Manga' },
                 ],
+                // Sa catégorie BD et mangas plutôt que la commune.
+                defaultCategories: [107030],
             },
         ]);
+    });
+
+    it('searches all the books without a chosen category', async () => {
+        const site = fake(() => json([]));
+        const prowlarr = new Prowlarr(
+            'http://prowlarr:9696',
+            'secret',
+            site.fn,
+        );
+        await prowlarr.search('');
+        const url = new URL(String(site.calls[0]![0]));
+        expect(url.searchParams.getAll('categories')).toEqual(['7000']);
+        expect(url.searchParams.getAll('indexerIds')).toEqual([]);
     });
 
     it('searches the chosen indexers and categories', async () => {
@@ -171,8 +136,6 @@ describe('Prowlarr', () => {
         const url = new URL(String(site.calls[0]![0]));
         expect(url.searchParams.getAll('indexerIds')).toEqual(['3', '5']);
         expect(url.searchParams.getAll('categories')).toEqual(['107103']);
-        // Catégories choisies : aucune lecture des indexeurs.
-        expect(site.calls).toHaveLength(1);
     });
 
     it('says when the key is refused', async () => {

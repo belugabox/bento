@@ -39,6 +39,21 @@ let prowlarrOptions: SearchOptions[] = [];
 
 const fakeProwlarr = (results: Release[]) =>
     ({
+        // Le second indexeur n'a ni manga ni BD : pas cherché par défaut.
+        indexers: async () => [
+            {
+                id: 1,
+                name: 'Tracker',
+                categories: [{ id: 107103, name: 'Books/Mangas' }],
+                defaultCategories: [107103],
+            },
+            {
+                id: 2,
+                name: 'Books only',
+                categories: [{ id: 7000, name: 'Books' }],
+                defaultCategories: [],
+            },
+        ],
         search: async (query: string, options?: SearchOptions) => {
             prowlarrQueries.push(query);
             prowlarrOptions.push(options ?? {});
@@ -161,8 +176,13 @@ describe('search', () => {
     it('searches without text: the latest releases', async () => {
         prowlarrQueries = [];
         const { downloads } = service([release('g1', 'Gantz T02 FRENCH')]);
+        prowlarrOptions = [];
         const results = await downloads.search('  ');
         expect(prowlarrQueries).toEqual(['']);
+        // Chaque indexeur dans ses catégories par défaut.
+        expect(prowlarrOptions).toEqual([
+            { indexerIds: [1], categories: [107103] },
+        ]);
         expect(results).toMatchObject([{ series: 'Gantz' }]);
     });
 });
@@ -321,25 +341,48 @@ describe('routes', () => {
         expect(await search.json()).toEqual([
             expect.objectContaining({ guid: 'g1', french: true }),
         ]);
-        // Options : indexeurs et catégories, séparés par des virgules.
+        // Catégories choisies par indexeur ; un résultat vu par deux
+        // indexeurs n'est compté qu'une fois.
         prowlarrOptions = [];
-        expect(
-            (
-                await configured.request(
-                    '/downloads/search?q=&indexers=3,5&categories=107103',
-                    { headers: { Cookie: admin } },
-                )
-            ).status,
-        ).toBe(200);
+        const chosen = await configured.request(
+            '/downloads/search?q=&categories=1:107102,107103;2:7000',
+            { headers: { Cookie: admin } },
+        );
         expect(prowlarrOptions).toEqual([
-            { indexerIds: [3, 5], categories: [107103] },
+            { indexerIds: [1], categories: [107102, 107103] },
+            { indexerIds: [2], categories: [7000] },
         ]);
+        expect(await chosen.json()).toHaveLength(1);
+        prowlarrOptions = [];
+        await configured.request('/downloads/search?q=Gantz&categories=1:', {
+            headers: { Cookie: admin },
+        });
+        expect(prowlarrOptions).toEqual([]);
         expect(
             (
-                await configured.request('/downloads/search?q=&indexers=x', {
+                await configured.request('/downloads/search?q=&categories=x', {
                     headers: { Cookie: admin },
                 })
             ).status,
+        ).toBe(400);
+
+        // Options par défaut, enregistrées pour tous les appareils.
+        const options = (body?: unknown) =>
+            configured.request('/downloads/options', {
+                method: body ? 'PUT' : 'GET',
+                headers: { Cookie: admin, 'Content-Type': 'application/json' },
+                ...(body ? { body: JSON.stringify(body) } : {}),
+            });
+        expect(await (await options()).json()).toEqual({
+            categories: {},
+            frenchOnly: false,
+        });
+        const saved = { categories: { '2': [7000] }, frenchOnly: true };
+        expect((await options(saved)).status).toBe(200);
+        expect(await (await options()).json()).toEqual(saved);
+        expect(
+            (await options({ categories: { x: [1] }, frenchOnly: true }))
+                .status,
         ).toBe(400);
         const sent = await configured.request('/downloads', {
             method: 'POST',

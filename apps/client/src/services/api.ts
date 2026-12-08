@@ -404,27 +404,31 @@ export const stopMaintenance = () => json(api.maintenance.stop.$post());
 export const fetchDownloads = () => json(api.downloads.$get());
 export type DownloadsStatus = Awaited<ReturnType<typeof fetchDownloads>>;
 export type Download = DownloadsStatus['downloads'][number];
-/** Recherche dans Prowlarr ; indexeurs et catégories vides : tous, par défaut. */
+/**
+ * Recherche dans Prowlarr : catégories cherchées par indexeur (absent : ses
+ * catégories par défaut ; vide : pas cherché).
+ */
 export const searchReleases = (
     q: string,
-    options: { indexers?: number[]; categories?: number[] } = {},
-) =>
-    json(
+    categories: Record<string, number[]> = {},
+) => {
+    const param = Object.entries(categories)
+        .map(([indexer, ids]) => `${indexer}:${ids.join(',')}`)
+        .join(';');
+    return json(
         api.downloads.search.$get({
-            query: {
-                q,
-                ...(options.indexers?.length && {
-                    indexers: options.indexers.join(','),
-                }),
-                ...(options.categories?.length && {
-                    categories: options.categories.join(','),
-                }),
-            },
+            query: { q, ...(param && { categories: param }) },
         }),
     );
+};
 /** Indexeurs de Prowlarr et leurs catégories de livres. */
 export const fetchIndexers = () => json(api.downloads.indexers.$get());
 export type ProwlarrIndexer = Awaited<ReturnType<typeof fetchIndexers>>[number];
+/** Options de recherche par défaut (catégories par indexeur, VF seule). */
+export const fetchFindOptions = () => json(api.downloads.options.$get());
+export type FindOptions = Awaited<ReturnType<typeof fetchFindOptions>>;
+export const saveFindOptions = (options: FindOptions) =>
+    json(api.downloads.options.$put({ json: options }));
 export type ReleaseResult = Awaited<ReturnType<typeof searchReleases>>[number];
 export const fetchDownloadSpace = () => json(api.downloads.space.$get());
 export const sendRelease = (guid: string, sources: SourceLink[]) =>

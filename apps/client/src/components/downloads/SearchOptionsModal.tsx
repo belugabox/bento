@@ -5,21 +5,28 @@ import {
     Group,
     Loader,
     Modal,
-    SegmentedControl,
     Stack,
     Switch,
     Text,
 } from '@mantine/core';
 import { useEffect, useState } from 'react';
 
-import { type ProwlarrIndexer, fetchIndexers } from '@/services/api';
+import {
+    type FindOptions,
+    type ProwlarrIndexer,
+    fetchIndexers,
+} from '@/services/api';
 import { useQuery } from '@/services/useQuery';
 
-import { DEFAULT_SEARCH_OPTIONS, type SearchOptions } from './searchOptions';
+import {
+    ORIGINAL_FIND_OPTIONS,
+    categoriesOf,
+    compactOptions,
+} from './searchOptions';
 
 // Catégories Newznab des livres, en français.
 const STANDARD_NAMES: Record<number, string> = {
-    7000: 'Livres (toutes)',
+    7000: 'Livres (tous)',
     7010: 'Magazines',
     7020: 'Livres numériques',
     7030: 'BD et comics',
@@ -28,79 +35,106 @@ const STANDARD_NAMES: Record<number, string> = {
     7060: 'Livres étrangers',
 };
 
-/** Catégories communes (Newznab), puis celles de chaque indexeur. */
-const categoryGroups = (indexers: ProwlarrIndexer[]) => {
-    const standard = new Map<number, string>();
-    for (const indexer of indexers) {
-        for (const category of indexer.categories) {
-            if (category.id < 100000) {
-                standard.set(
-                    category.id,
-                    STANDARD_NAMES[category.id] ?? category.name,
-                );
-            }
-        }
-    }
-    return [
-        {
-            label: 'Communes à tous les indexeurs',
-            categories: [...standard]
-                .sort((a, b) => a[0] - b[0])
-                .map(([id, name]) => ({ id, name })),
-        },
-        ...indexers
-            .map((indexer) => ({
-                label: indexer.name,
-                categories: indexer.categories.filter((c) => c.id >= 100000),
-            }))
-            .filter((group) => group.categories.length > 0),
-    ];
+const categoryName = (category: { id: number; name: string }) =>
+    STANDARD_NAMES[category.id] ?? category.name;
+
+type Chosen = Record<string, number[]>;
+
+const chosenFrom = (indexers: ProwlarrIndexer[], options: FindOptions) =>
+    Object.fromEntries(
+        indexers.map((indexer) => [
+            String(indexer.id),
+            categoriesOf(indexer, options),
+        ]),
+    );
+
+/** Un indexeur : cherché ou non, et ses catégories cochées. */
+const IndexerChoice = ({
+    indexer,
+    chosen,
+    onChange,
+}: {
+    indexer: ProwlarrIndexer;
+    chosen: number[];
+    onChange: (ids: number[]) => void;
+}) => {
+    const all = indexer.categories.map((c) => c.id);
+    return (
+        <Stack gap={6}>
+            <Checkbox
+                label={indexer.name}
+                fw={500}
+                checked={chosen.length > 0}
+                indeterminate={chosen.length > 0 && chosen.length < all.length}
+                onChange={() =>
+                    onChange(
+                        chosen.length > 0
+                            ? []
+                            : indexer.defaultCategories.length
+                              ? indexer.defaultCategories
+                              : all,
+                    )
+                }
+            />
+            <Stack gap={4} pl="lg">
+                {indexer.categories.map((category) => (
+                    <Checkbox
+                        key={category.id}
+                        size="xs"
+                        label={categoryName(category)}
+                        checked={chosen.includes(category.id)}
+                        onChange={(event) =>
+                            onChange(
+                                event.currentTarget.checked
+                                    ? [...chosen, category.id]
+                                    : chosen.filter((id) => id !== category.id),
+                            )
+                        }
+                    />
+                ))}
+                {indexer.defaultCategories.length === 0 && (
+                    <Text size="xs" c="dimmed">
+                        Aucune catégorie manga ou BD : pas cherché dans les
+                        réglages d'origine.
+                    </Text>
+                )}
+            </Stack>
+        </Stack>
+    );
 };
 
 const OptionsForm = ({
     options,
+    defaults,
     onClose,
     onApply,
+    onSaveDefaults,
 }: {
-    options: SearchOptions;
+    options: FindOptions;
+    defaults: FindOptions;
     onClose: () => void;
-    onApply: (options: SearchOptions) => void;
+    onApply: (options: FindOptions) => void;
+    onSaveDefaults: (options: FindOptions) => Promise<unknown>;
 }) => {
     const indexers = useQuery(fetchIndexers, []);
-    const [chosenIndexers, setChosenIndexers] = useState<string[] | null>(null);
-    const [mode, setMode] = useState(
-        options.categories.length ? 'chosen' : 'auto',
-    );
-    const [categories, setCategories] = useState(
-        options.categories.map(String),
-    );
+    const [chosen, setChosen] = useState<Chosen | null>(null);
     const [frenchOnly, setFrenchOnly] = useState(options.frenchOnly);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string>();
 
-    // Aucun indexeur choisi : tous cochés.
     useEffect(() => {
-        if (!indexers.data || chosenIndexers) return;
-        setChosenIndexers(
-            (options.indexers.length
-                ? options.indexers
-                : indexers.data.map((i) => i.id)
-            ).map(String),
-        );
-    }, [indexers.data, chosenIndexers, options.indexers]);
+        if (indexers.data && !chosen) {
+            setChosen(chosenFrom(indexers.data, options));
+        }
+    }, [indexers.data, chosen, options]);
 
-    const apply = () => {
-        const all = indexers.data?.map((i) => String(i.id)) ?? [];
-        const picked = chosenIndexers ?? [];
-        onApply({
-            // Tous (ou aucun) : pas de filtre, les nouveaux indexeurs compris.
-            indexers:
-                picked.length === 0 || all.every((id) => picked.includes(id))
-                    ? []
-                    : picked.map(Number),
-            categories: mode === 'chosen' ? categories.map(Number) : [],
-            frenchOnly,
-        });
-        onClose();
+    const reset = (to: FindOptions) => {
+        if (!indexers.data) return;
+        setChosen(chosenFrom(indexers.data, to));
+        setFrenchOnly(to.frenchOnly);
     };
+    const current = () =>
+        compactOptions(indexers.data ?? [], chosen ?? {}, frenchOnly);
 
     return (
         <Stack>
@@ -108,123 +142,112 @@ const OptionsForm = ({
                 <Alert color="red" variant="light">
                     {indexers.error.message}
                 </Alert>
-            ) : !indexers.data || !chosenIndexers ? (
+            ) : !indexers.data || !chosen ? (
                 <Loader size="sm" />
             ) : (
-                <>
-                    <Checkbox.Group
-                        label="Indexeurs"
-                        value={chosenIndexers}
-                        onChange={setChosenIndexers}
-                    >
-                        <Stack gap={6} mt={6}>
-                            {indexers.data.map((indexer) => (
-                                <Checkbox
-                                    key={indexer.id}
-                                    value={String(indexer.id)}
-                                    label={indexer.name}
-                                />
-                            ))}
-                        </Stack>
-                    </Checkbox.Group>
-                    <Stack gap={6}>
-                        <Text size="sm" fw={500}>
-                            Catégories
-                        </Text>
-                        <SegmentedControl
-                            value={mode}
-                            onChange={setMode}
-                            data={[
-                                { value: 'auto', label: 'Automatiques' },
-                                { value: 'chosen', label: 'Choisies' },
-                            ]}
+                <Stack gap="sm">
+                    <Text size="sm" c="dimmed">
+                        Les indexeurs et catégories cochés sont ceux où Prowlarr
+                        cherche, avec ou sans texte.
+                    </Text>
+                    {indexers.data.map((indexer) => (
+                        <IndexerChoice
+                            key={indexer.id}
+                            indexer={indexer}
+                            chosen={chosen[indexer.id] ?? []}
+                            onChange={(ids) =>
+                                setChosen((all) => ({
+                                    ...all,
+                                    [indexer.id]: ids,
+                                }))
+                            }
                         />
-                        {mode === 'auto' ? (
-                            <Text size="xs" c="dimmed">
-                                Tous les livres ; champ vide : les dernières
-                                sorties BD et mangas.
-                            </Text>
-                        ) : (
-                            <Checkbox.Group
-                                value={categories}
-                                onChange={setCategories}
-                            >
-                                <Stack gap="sm">
-                                    {categoryGroups(indexers.data).map(
-                                        (group) => (
-                                            <Stack key={group.label} gap={6}>
-                                                <Text size="xs" c="dimmed">
-                                                    {group.label}
-                                                </Text>
-                                                {group.categories.map(
-                                                    (category) => (
-                                                        <Checkbox
-                                                            key={category.id}
-                                                            value={String(
-                                                                category.id,
-                                                            )}
-                                                            label={
-                                                                category.name
-                                                            }
-                                                        />
-                                                    ),
-                                                )}
-                                            </Stack>
-                                        ),
-                                    )}
-                                </Stack>
-                            </Checkbox.Group>
-                        )}
-                    </Stack>
-                </>
+                    ))}
+                </Stack>
             )}
             <Switch
                 label="Sorties en français seulement"
                 checked={frenchOnly}
                 onChange={(event) => setFrenchOnly(event.currentTarget.checked)}
             />
-            <Group justify="space-between">
+            {error && (
+                <Alert color="red" variant="light">
+                    {error}
+                </Alert>
+            )}
+            <Group gap="xs">
                 <Button
+                    size="xs"
                     variant="subtle"
+                    onClick={() => reset(defaults)}
+                >
+                    Valeurs par défaut
+                </Button>
+                <Button
+                    size="xs"
+                    variant="subtle"
+                    onClick={() => reset(ORIGINAL_FIND_OPTIONS)}
+                >
+                    Réglages d'origine
+                </Button>
+            </Group>
+            <Text size="xs" c="dimmed">
+                « Appliquer » vaut pour cette visite ; « Enregistrer par défaut
+                », pour toutes les recherches, sur tous les appareils.
+            </Text>
+            <Group justify="flex-end" gap="xs">
+                <Button
+                    variant="default"
+                    loading={saving}
+                    disabled={!chosen}
+                    onClick={async () => {
+                        const next = current();
+                        setSaving(true);
+                        setError(undefined);
+                        try {
+                            await onSaveDefaults(next);
+                            onApply(next);
+                            onClose();
+                        } catch (cause) {
+                            setError((cause as Error).message);
+                        } finally {
+                            setSaving(false);
+                        }
+                    }}
+                >
+                    Enregistrer par défaut
+                </Button>
+                <Button
+                    disabled={!chosen}
                     onClick={() => {
-                        onApply(DEFAULT_SEARCH_OPTIONS);
+                        onApply(current());
                         onClose();
                     }}
                 >
-                    Par défaut
+                    Appliquer
                 </Button>
-                <Group gap="xs">
-                    <Button variant="default" onClick={onClose}>
-                        Annuler
-                    </Button>
-                    <Button onClick={apply} disabled={!indexers.data}>
-                        Appliquer
-                    </Button>
-                </Group>
             </Group>
         </Stack>
     );
 };
 
-/** Indexeurs, catégories et langue de la recherche dans Prowlarr. */
+/**
+ * Options de la recherche dans Prowlarr : catégories cherchées dans chaque
+ * indexeur, sorties en français seules ; appliquées à cette visite, ou
+ * enregistrées par défaut.
+ */
 export const SearchOptionsModal = ({
     opened,
-    options,
-    onClose,
-    onApply,
+    ...props
 }: {
     opened: boolean;
-    options: SearchOptions;
+    options: FindOptions;
+    defaults: FindOptions;
     onClose: () => void;
-    onApply: (options: SearchOptions) => void;
+    onApply: (options: FindOptions) => void;
+    onSaveDefaults: (options: FindOptions) => Promise<unknown>;
 }) => (
-    <Modal opened={opened} onClose={onClose} title="Options de recherche">
-        {opened && (
-            <OptionsForm
-                options={options}
-                onClose={onClose}
-                onApply={onApply}
-            />
-        )}
+    <Modal opened={opened} onClose={props.onClose} title="Options de recherche">
+        {opened && <OptionsForm {...props} />}
     </Modal>
 );
