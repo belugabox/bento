@@ -15,7 +15,8 @@ const BOOK_NAME = /book|livre|manga|bd|bande|comic|presse|mag/i;
 const NOT_BOOK_NAME = /audio|xxx|3x/i;
 // Indexeurs et catégories relus au plus toutes les heures.
 const CATEGORIES_MS = 60 * 60_000;
-const MAX_RESULTS = 100;
+// Plus qu'une page d'indexeur : tout ce qu'il rend.
+const MAX_RESULTS = 1000;
 // Un .torrent fait quelques centaines de Ko ; au-delà, ce n'en est pas un.
 const MAX_TORRENT_BYTES = 10 * 1024 * 1024;
 

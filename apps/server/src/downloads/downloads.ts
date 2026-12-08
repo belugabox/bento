@@ -32,7 +32,7 @@ import {
 // Résultats gardés pour l'envoi : le client ne reçoit pas les liens de
 // téléchargement (ils contiennent la clé de Prowlarr), seulement le guid.
 const RESULTS_KEPT_MS = 60 * 60_000;
-const MAX_RESULTS_KEPT = 500;
+const MAX_RESULTS_KEPT = 3000;
 const WATCH_INTERVAL_MS = 60_000;
 /** Étiquette des torrents envoyés par Bento. */
 export const BENTO_LABEL = 'bento';
@@ -327,17 +327,19 @@ export class Downloads {
         text: string,
         categories: Record<string, number[]> = {},
     ) => {
-        const plan = (await this.prowlarr.indexers())
-            .map((indexer) => ({
-                indexer,
-                categories: categories[indexer.id] ?? indexer.defaultCategories,
-            }))
-            .filter((step) => step.categories.length > 0);
+        // Une recherche par catégorie : un indexeur ne rend qu'une page
+        // (50 pour YggReborn, 100 pour C411), toutes catégories confondues ;
+        // Prowlarr n'en demande pas d'autre (`offset` découpe cette page).
+        const plan = (await this.prowlarr.indexers()).flatMap((indexer) =>
+            [
+                ...new Set(categories[indexer.id] ?? indexer.defaultCategories),
+            ].map((category) => ({ indexer, category })),
+        );
         const answers = await Promise.allSettled(
             plan.map((step) =>
                 this.prowlarr.search(text, {
                     indexerIds: [step.indexer.id],
-                    categories: step.categories,
+                    categories: [step.category],
                 }),
             ),
         );

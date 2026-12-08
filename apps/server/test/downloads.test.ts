@@ -489,8 +489,10 @@ describe('routes', () => {
             '/downloads/search?q=&categories=1:107102,107103;2:7000',
             { headers: { Cookie: admin } },
         );
+        // Une recherche par catégorie.
         expect(prowlarrOptions).toEqual([
-            { indexerIds: [1], categories: [107102, 107103] },
+            { indexerIds: [1], categories: [107102] },
+            { indexerIds: [1], categories: [107103] },
             { indexerIds: [2], categories: [7000] },
         ]);
         expect(await chosen.json()).toHaveLength(1);
