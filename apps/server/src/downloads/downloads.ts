@@ -51,6 +51,8 @@ export type FindOptions = {
     minSeeders: number;
     /** Sans les torrents d'un format que Bento ne lit pas (EPUB seul). */
     readableOnly: boolean;
+    /** Seulement les torrents dont le nom dit CBZ. */
+    cbzOnly: boolean;
     /** Sans les torrents dont Bento a déjà tous les tomes. */
     usefulOnly: boolean;
     /** Sorties de moins de N jours (null : toutes). */
@@ -64,6 +66,7 @@ export const DEFAULT_FIND_OPTIONS: FindOptions = {
     frenchOnly: false,
     minSeeders: 0,
     readableOnly: false,
+    cbzOnly: false,
     usefulOnly: false,
     maxAgeDays: null,
     preferDigital: false,
@@ -351,6 +354,7 @@ export class Downloads {
             minSeeders:
                 typeof saved?.minSeeders === 'number' ? saved.minSeeders : 0,
             readableOnly: saved?.readableOnly === true,
+            cbzOnly: saved?.cbzOnly === true,
             usefulOnly: saved?.usefulOnly === true,
             maxAgeDays:
                 typeof saved?.maxAgeDays === 'number' ? saved.maxAgeDays : null,

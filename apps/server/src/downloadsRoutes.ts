@@ -45,6 +45,7 @@ const findOptionsSchema = z.object({
     frenchOnly: z.boolean(),
     minSeeders: z.number().int().min(0).max(100_000).default(0),
     readableOnly: z.boolean().default(false),
+    cbzOnly: z.boolean().default(false),
     usefulOnly: z.boolean().default(false),
     maxAgeDays: z
         .number()

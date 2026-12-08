@@ -34,6 +34,7 @@ export const keepRelease = (
     if (filters.frenchOnly && !release.french) return false;
     if (release.seeders < filters.minSeeders) return false;
     if (filters.readableOnly && !readable(release)) return false;
+    if (filters.cbzOnly && !release.tags.includes('CBZ')) return false;
     // Inconnu (tomes sans numéro, hors-séries) : gardé.
     if (filters.usefulOnly && release.useful === false) return false;
     if (filters.maxAgeDays !== null && release.publishDate) {

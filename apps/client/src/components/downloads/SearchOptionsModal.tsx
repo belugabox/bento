@@ -68,6 +68,14 @@ const FiltersForm = ({
                 }
             />
             <Switch
+                label="Noms avec CBZ seulement"
+                description="Les torrents dont le nom dit CBZ, le format que Bento n'a pas à convertir."
+                checked={filters.cbzOnly}
+                onChange={(event) =>
+                    set({ cbzOnly: event.currentTarget.checked })
+                }
+            />
+            <Switch
                 label="Seulement ce qui apporte des tomes"
                 description="Sans les torrents dont Bento a déjà tous les tomes."
                 checked={filters.usefulOnly}

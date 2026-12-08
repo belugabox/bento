@@ -53,5 +53,7 @@ describe('releaseFilters', () => {
         ).toBe(true);
         expect(keep({}, { maxAgeDays: 7 })).toBe(true);
         expect(keep({}, { frenchOnly: true })).toBe(false);
+        expect(keep({}, { cbzOnly: true })).toBe(false);
+        expect(keep({ tags: ['CBZ'] }, { cbzOnly: true })).toBe(true);
     });
 });

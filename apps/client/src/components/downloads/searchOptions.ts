@@ -12,6 +12,7 @@ export const ORIGINAL_FIND_OPTIONS: FindOptions = {
     frenchOnly: false,
     minSeeders: 0,
     readableOnly: false,
+    cbzOnly: false,
     usefulOnly: false,
     maxAgeDays: null,
     preferDigital: false,
