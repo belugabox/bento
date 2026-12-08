@@ -1195,7 +1195,12 @@ export const FindMangaPage = () => {
                             grouped={grouped}
                             volume={volumeParam}
                             onSearch={(text, tome) =>
-                                update({ q: text, tome: tome || null })
+                                // Une nouvelle recherche quitte « Compléter ».
+                                update({
+                                    q: text,
+                                    tome: tome || null,
+                                    complete: null,
+                                })
                             }
                             onSort={(value) =>
                                 update({
@@ -1220,6 +1225,26 @@ export const FindMangaPage = () => {
                             <Alert color="red" variant="light">
                                 {results.error.message}
                             </Alert>
+                        )}
+                        {/* Même sans résultat : il dit qu'aucun torrent ne
+                            comble, et permet d'en sortir. */}
+                        {completeId && shown && !results.loading && (
+                            <CompletionPanel
+                                name={
+                                    completed?.name ??
+                                    shown[0]?.inBento?.name ??
+                                    ''
+                                }
+                                missing={
+                                    completed?.missing ??
+                                    shown[0]?.inBento?.missing ??
+                                    []
+                                }
+                                releases={shown}
+                                isSent={isSent}
+                                onDownload={send}
+                                onClose={() => update({ complete: null })}
+                            />
                         )}
                         {(results.loading || !options) && query !== null ? (
                             <Group justify="center" p="md">
@@ -1247,26 +1272,6 @@ export const FindMangaPage = () => {
                                             {hiddenCount > 1 ? 's' : ''} (à
                                             réafficher dans les options)
                                         </Text>
-                                    )}
-                                    {completeId && (
-                                        <CompletionPanel
-                                            name={
-                                                completed?.name ??
-                                                shown[0]?.inBento?.name ??
-                                                ''
-                                            }
-                                            missing={
-                                                completed?.missing ??
-                                                shown[0]?.inBento?.missing ??
-                                                []
-                                            }
-                                            releases={shown}
-                                            isSent={isSent}
-                                            onDownload={send}
-                                            onClose={() =>
-                                                update({ complete: null })
-                                            }
-                                        />
                                     )}
                                     <ReleaseList
                                         key={`${query}|${grouped}`}

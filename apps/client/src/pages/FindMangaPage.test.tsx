@@ -670,6 +670,18 @@ describe('FindMangaPage', () => {
                     .map(([, , body]) => (body as { guid: string }).guid),
             ).toEqual(['T12', 'T15']),
         );
+        // Une nouvelle recherche, même vide, quitte « Compléter ».
+        fireEvent.change(screen.getByRole('textbox', { name: 'Manga' }), {
+            target: { value: '' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Chercher' }));
+        await vi.waitFor(() =>
+            expect(screen.queryByText('Compléter Gantz')).toBeNull(),
+        );
+        expect(
+            requests.some(([, url]) => /\/downloads\/search\?q=$/.test(url)),
+        ).toBe(true);
+        expect(await screen.findByText('4 résultats · 1 série')).toBeTruthy();
     });
 
     it('puts what fills a missing volume first in the latest releases', async () => {
