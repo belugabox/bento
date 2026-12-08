@@ -53,7 +53,17 @@ import {
     sortReleases,
 } from '@/components/downloads/releaseSort';
 import { useSeriesCovers } from '@/components/downloads/seriesCovers';
-import { formatRelative, formatSize, numbersLabel } from '@/components/format';
+import {
+    type SheetSummary,
+    useSheetSummary,
+} from '@/components/downloads/sheetDetails';
+import {
+    formatRelative,
+    formatSize,
+    numbersLabel,
+    ratingLabel,
+    reviewsLabel,
+} from '@/components/format';
 import {
     type Download,
     type ReleaseResult,
@@ -325,21 +335,75 @@ const Cover = ({ src, alt }: { src?: string; alt: string }) => {
  * Une série, repliable : en-tête (couverture, nom, résumé de ses torrents)
  * et « Fiches » à côté ; ses torrents une fois ouverte.
  */
+/** Note, âge, tomes, genres et résumé, d'après les fiches choisies. */
+const SheetFacts = ({ summary }: { summary: SheetSummary }) => {
+    const facts = [
+        summary.volumeCount &&
+            `${summary.volumeCount} tome${summary.volumeCount > 1 ? 's' : ''}`,
+        summary.ongoing === true
+            ? 'en cours'
+            : summary.ongoing === false
+              ? 'terminé'
+              : null,
+        summary.period,
+        summary.authors,
+    ].filter(Boolean);
+    return (
+        <>
+            <Group gap={6} style={{ rowGap: 2 }}>
+                {summary.rating && (
+                    <Text size="xs" fw={500}>
+                        {ratingLabel(summary.rating.value)}{' '}
+                        <Text span size="xs" c="dimmed">
+                            ({reviewsLabel(summary.rating.count)})
+                        </Text>
+                    </Text>
+                )}
+                {summary.age !== undefined && (
+                    <Badge size="sm" color="gray" variant="outline">
+                        {summary.age ? `${summary.age}+` : 'Tout public'}
+                    </Badge>
+                )}
+                {facts.length > 0 && (
+                    <Text size="xs" c="dimmed">
+                        {facts.join(' · ')}
+                    </Text>
+                )}
+            </Group>
+            {summary.genres.length > 0 && (
+                <Text size="xs" c="dimmed" lineClamp={1}>
+                    {summary.genres.join(' · ')}
+                </Text>
+            )}
+            {summary.summary && (
+                <Text size="xs" lineClamp={2}>
+                    {summary.summary}
+                </Text>
+            )}
+        </>
+    );
+};
+
 const GroupItem = ({
     group,
     cover,
+    autoCover,
     sheets,
     isSent,
     onSheets,
     onDownload,
 }: {
     group: ReleaseGroup;
+    /** Couverture de Bento, ou de la fiche Manga-news choisie. */
     cover?: string;
+    /** Couverture trouvée par recherche sur Manga-news. */
+    autoCover?: string;
     sheets: ChosenSheet[];
     isSent: (release: ReleaseResult) => boolean;
     onSheets: () => void;
     onDownload: (release: ReleaseResult) => void;
 }) => {
+    const summary = useSheetSummary(sheets);
     const count = group.releases.length;
     const seeders = Math.max(...group.releases.map((r) => r.seeders));
     return (
@@ -347,7 +411,10 @@ const GroupItem = ({
             <Group gap={0} wrap="nowrap" pr="sm">
                 <Accordion.Control aria-label={group.series}>
                     <Group gap="sm" wrap="nowrap">
-                        <Cover src={cover} alt={group.series} />
+                        <Cover
+                            src={cover ?? summary?.coverUrl ?? autoCover}
+                            alt={group.series}
+                        />
                         <Stack gap={4} style={{ minWidth: 0 }}>
                             <Text fw={600} style={{ overflowWrap: 'anywhere' }}>
                                 {group.series}
@@ -377,6 +444,7 @@ const GroupItem = ({
                                     mieux
                                 </Text>
                             </Group>
+                            {summary && <SheetFacts summary={summary} />}
                         </Stack>
                     </Group>
                 </Accordion.Control>
@@ -438,23 +506,18 @@ const ReleaseList = ({
     );
     const foundCover = useSeriesCovers(groups);
 
-    const coverOf = (group: ReleaseGroup) => {
-        if (group.inBento) {
-            return seriesCoverUrl(
-                {
-                    id: group.inBento.seriesId,
-                    coverUpdatedAt: group.inBento.coverUpdatedAt,
-                    coverVolumeId: group.inBento.coverVolumeId,
-                    coverVolumeVersion: group.inBento.coverVolumeVersion,
-                },
-                'small',
-            );
-        }
-        return (
-            sheets[group.key]?.find((sheet) => sheet.coverUrl)?.coverUrl ??
-            foundCover(group.key)
-        );
-    };
+    const coverOf = (group: ReleaseGroup) =>
+        group.inBento
+            ? seriesCoverUrl(
+                  {
+                      id: group.inBento.seriesId,
+                      coverUpdatedAt: group.inBento.coverUpdatedAt,
+                      coverVolumeId: group.inBento.coverVolumeId,
+                      coverVolumeVersion: group.inBento.coverVolumeVersion,
+                  },
+                  'small',
+              )
+            : sheets[group.key]?.find((sheet) => sheet.coverUrl)?.coverUrl;
 
     return (
         <Stack gap="sm">
@@ -475,6 +538,7 @@ const ReleaseList = ({
                             key={group.key}
                             group={group}
                             cover={coverOf(group)}
+                            autoCover={foundCover(group.key)}
                             sheets={sheets[group.key] ?? []}
                             isSent={isSent}
                             onSheets={() =>

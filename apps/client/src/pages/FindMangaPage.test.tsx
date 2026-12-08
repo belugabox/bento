@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearCoverCache } from '@/components/downloads/seriesCovers';
+import { clearSheetDetails } from '@/components/downloads/sheetDetails';
 import type { Download, ReleaseResult } from '@/services/api';
 
 import { FindMangaPage } from './FindMangaPage';
@@ -89,6 +90,7 @@ const show = (entry: string) =>
 afterEach(() => {
     vi.restoreAllMocks();
     clearCoverCache();
+    clearSheetDetails();
 });
 
 describe('FindMangaPage', () => {
@@ -231,6 +233,20 @@ describe('FindMangaPage', () => {
                 { id: 'Gantz', title: 'Gantz', year: '2000' },
             ],
             'GET /metadata/bedetheque/search': [],
+            'GET /metadata/manga-news/series': {
+                id: 'Gantz',
+                title: 'Gantz',
+                rating: { value: 4.2, count: 96 },
+                age: 16,
+                genres: ['Seinen'],
+                themes: ['Survie'],
+                volumeCount: 37,
+                ongoing: false,
+                year: 2000,
+                writer: 'Hiroya Oku',
+                penciller: 'Hiroya Oku',
+                summary: 'Kei et Masaru meurent sous un métro.',
+            },
             'POST /downloads': {
                 error: null,
                 downloads: [download(1, { name: 'Gantz A' })],
@@ -251,6 +267,16 @@ describe('FindMangaPage', () => {
                 await screen.findByRole('link', { name: 'Manga-news : Gantz' })
             ).getAttribute('href'),
         ).toBe('https://www.manga-news.com/index.php/serie/Gantz');
+        // La carte de la série se complète d'après la fiche.
+        expect(await screen.findByText('★ 4,2')).toBeTruthy();
+        expect(screen.getByText('16+')).toBeTruthy();
+        expect(
+            screen.getByText('37 tomes · terminé · 2000 · Hiroya Oku'),
+        ).toBeTruthy();
+        expect(screen.getByText('Seinen · Survie')).toBeTruthy();
+        expect(
+            screen.getByText('Kei et Masaru meurent sous un métro.'),
+        ).toBeTruthy();
 
         fireEvent.click(screen.getByRole('button', { name: 'Télécharger' }));
         const confirm = await screen.findByRole('dialog', {
