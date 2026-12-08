@@ -469,6 +469,49 @@ describe('send and follow', () => {
         expect(transmission.torrents.has('hash1')).toBe(true);
     });
 
+    it('keeps an arrived draft to fill when its torrent is deleted', async () => {
+        const { downloads, transmission } = service([
+            release('g1', 'Akira T01 FRENCH'),
+        ]);
+        await downloads.search('Akira');
+        await downloads.send('g1', [{ site: 'bedetheque', id: '123' }], null);
+        await writeCbz(ctx.file('_draft/Akira/Akira T01.cbz'));
+        const size = (await stat(ctx.file('_draft/Akira/Akira T01.cbz'))).size;
+        const torrent = transmission.torrents.get('hash1')!;
+        torrent.percentDone = 1;
+        torrent.files = [{ name: 'Akira/Akira T01.cbz', length: size }];
+        const [row] = (await downloads.list()).downloads;
+        expect(row!.state).toBe('arrived');
+        // Torrent supprimé : la ligne porte encore le remplissage.
+        const after = await downloads.remove(row!.id, true);
+        expect(transmission.removed).toEqual([{ hash: 'hash1', files: true }]);
+        expect(after.downloads.map((d) => d.state)).toEqual(['arrived']);
+        expect(
+            (await ctx.files.drafts(ctx.library.id)).find(
+                (d) => d.folder === '_draft/Akira',
+            )?.autoFill,
+        ).toBe(true);
+        // Retirée de la liste : plus suivie.
+        expect((await downloads.remove(row!.id, false)).downloads).toEqual([]);
+    });
+
+    it('removes a torrent it could not label', async () => {
+        const transmission = fakeTransmission();
+        transmission.client.setLabels = async () => {
+            throw new Error('RPC refusé');
+        };
+        const { downloads } = service(
+            [release('g1', 'Gantz T03')],
+            transmission,
+        );
+        await downloads.search('Gantz');
+        await expect(downloads.send('g1', [], null)).rejects.toThrow(
+            'RPC refusé',
+        );
+        expect(transmission.removed).toEqual([{ hash: 'hash1', files: true }]);
+        expect((await downloads.list()).downloads).toEqual([]);
+    });
+
     it('shows a torrent removed from Transmission as missing', async () => {
         const { downloads, transmission } = service([
             release('g1', 'Gantz T03'),

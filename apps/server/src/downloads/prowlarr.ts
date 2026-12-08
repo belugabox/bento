@@ -20,6 +20,33 @@ const MAX_RESULTS = 1000;
 // Un .torrent fait quelques centaines de Ko ; au-delà, ce n'en est pas un.
 const MAX_TORRENT_BYTES = 10 * 1024 * 1024;
 
+/**
+ * Corps d'une réponse, lu au plus jusqu'à `max` octets (null au-delà) :
+ * jamais une réponse énorme entière en mémoire.
+ */
+const readLimited = async (response: Response, max: number) => {
+    const length = Number(response.headers.get('content-length'));
+    if (length > max) {
+        await response.body?.cancel().catch(() => {});
+        return null;
+    }
+    if (!response.body) return Buffer.from(await response.arrayBuffer());
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > max) {
+            await reader.cancel().catch(() => {});
+            return null;
+        }
+        chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+};
+
 /** Résultat de recherche, avec ses liens de téléchargement. */
 export type Release = {
     guid: string;
@@ -174,12 +201,13 @@ export class Prowlarr {
                     for (const category of list ?? []) {
                         const id = category.id ?? 0;
                         const name = category.name ?? String(id);
+                        // Livres audio, érotisme : écartés, même sous une
+                        // catégorie de livres (et leurs sous-catégories).
                         const books =
-                            inBooks ||
-                            (id >= 7000 && id < 8000) ||
-                            (id >= 100000 &&
-                                BOOK_NAME.test(name) &&
-                                !NOT_BOOK_NAME.test(name));
+                            !NOT_BOOK_NAME.test(name) &&
+                            (inBooks ||
+                                (id >= 7000 && id < 8000) ||
+                                (id >= 100000 && BOOK_NAME.test(name)));
                         if (books && id) categories.push({ id, name });
                         visit(category.subCategories, books);
                     }
@@ -281,13 +309,9 @@ export class Prowlarr {
                 `Téléchargement du .torrent impossible (HTTP ${response.status})`,
             );
         }
-        const bytes = Buffer.from(await response.arrayBuffer());
+        const bytes = await readLimited(response, MAX_TORRENT_BYTES);
         // Un .torrent est un dictionnaire bencode : « d…e ».
-        if (
-            bytes.length === 0 ||
-            bytes.length > MAX_TORRENT_BYTES ||
-            bytes[0] !== 0x64
-        ) {
+        if (!bytes || bytes.length === 0 || bytes[0] !== 0x64) {
             throw badGateway('Le fichier reçu n’est pas un .torrent');
         }
         return { metainfo: bytes.toString('base64') };

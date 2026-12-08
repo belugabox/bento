@@ -1,3 +1,5 @@
+import { seriesNameKey } from '@server/types';
+
 import type { ReleaseResult } from '@/services/api';
 
 import { type ReleaseSort, sortReleases } from './releaseSort';
@@ -56,26 +58,35 @@ const byVolume = (releases: ReleaseResult[]) =>
 
 /**
  * Séries hors de Bento qui ont trouvé la même fiche (« Memoire Filante »
- * et « Memoire Filante Sai Asai ») : un seul groupe, au nom de la fiche.
+ * et « Memoire Filante Sai Asai ») : un seul groupe, au nom de la fiche ;
+ * ou celui de la série de Bento qui porte ce nom.
  */
 export const mergeBySheet = (
     groups: ReleaseGroup[],
     sheetOf: (key: string) => { id: string; title: string } | undefined,
 ): ReleaseGroup[] => {
-    const merged: ReleaseGroup[] = [];
+    const copies = groups.map((group) => ({ ...group }));
+    const inBento = new Map(
+        copies
+            .filter((group) => group.inBento)
+            .map((group) => [seriesNameKey(group.series), group]),
+    );
     const bySheet = new Map<string, ReleaseGroup>();
-    for (const group of groups) {
+    const absorbed = new Set<ReleaseGroup>();
+    for (const group of copies) {
         const sheet = group.inBento ? undefined : sheetOf(group.key);
-        const into = sheet && bySheet.get(sheet.id);
+        if (!sheet) continue;
+        const into =
+            inBento.get(seriesNameKey(sheet.title)) ?? bySheet.get(sheet.id);
         if (into) {
             into.releases = byVolume([...into.releases, ...group.releases]);
+            absorbed.add(group);
             continue;
         }
-        const copy = { ...group, ...(sheet && { series: sheet.title }) };
-        if (sheet) bySheet.set(sheet.id, copy);
-        merged.push(copy);
+        group.series = sheet.title;
+        bySheet.set(sheet.id, group);
     }
-    return merged;
+    return copies.filter((group) => !absorbed.has(group));
 };
 
 /**

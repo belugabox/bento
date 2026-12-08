@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { type SQL, and, asc, eq, isNotNull, isNull, or } from 'drizzle-orm';
 import { stat } from 'node:fs/promises';
 
 import type { Db } from '../db';
@@ -676,8 +676,7 @@ export class Downloads {
         for (const hash of hashes) {
             if (!removable.has(hash)) continue;
             await this.transmission.remove(hash, true);
-            // Le brouillon reste : la ligne ne sert plus.
-            this.db.delete(downloads).where(eq(downloads.hash, hash)).run();
+            this.dropUnlessWaiting(eq(downloads.hash, hash));
         }
         return this.seedbox();
     };
@@ -706,6 +705,31 @@ export class Downloads {
             torrent,
             this.options.downloadDir,
         );
+        try {
+            await this.track(added, release, library.id, sources, userId);
+        } catch (error) {
+            // Sans étiquettes ni ligne, le torrent serait perdu sur la
+            // seedbox (ni suivi, ni ménage) : retiré. Un torrent qui y
+            // était déjà n'est pas le nôtre : laissé.
+            if (!added.duplicate) {
+                await this.transmission
+                    .remove(added.hash, true)
+                    .catch(() => {});
+            }
+            throw error;
+        }
+        this.logger.info(`Torrent envoyé à Transmission : ${release.title}`);
+        return this.list();
+    };
+
+    /** Étiquettes et ligne `downloads` d'un torrent ajouté. */
+    private track = async (
+        added: { hash: string; duplicate: boolean },
+        release: Release,
+        libraryId: number,
+        sources: SourceLink[],
+        userId: number | null,
+    ) => {
         // Étiquettes de beluga-box (rapatriement, recherche) et de Bento.
         // Un torrent déjà présent garde les siennes, et sa catégorie.
         const existing = added.duplicate
@@ -731,7 +755,7 @@ export class Downloads {
             name: release.title,
             indexer: release.indexer,
             size: release.size,
-            libraryId: library.id,
+            libraryId,
             sources: sourcesText(sources),
             addedBy: userId,
             addedAt: new Date(),
@@ -744,8 +768,6 @@ export class Downloads {
                 set: { sources: values.sources },
             })
             .run();
-        this.logger.info(`Torrent envoyé à Transmission : ${release.title}`);
-        return this.list();
     };
 
     private row = (id: number) => {
@@ -935,10 +957,34 @@ export class Downloads {
      */
     remove = async (id: number, torrent: boolean) => {
         const row = this.row(id);
-        if (torrent) await this.transmission.remove(row.hash, true);
-        this.db.delete(downloads).where(eq(downloads.id, id)).run();
+        if (torrent) {
+            await this.transmission.remove(row.hash, true);
+            this.dropUnlessWaiting(eq(downloads.id, id));
+        } else {
+            // « Retirer de la liste » : plus suivi, ni rempli à l'ouverture.
+            this.db.delete(downloads).where(eq(downloads.id, id)).run();
+        }
         return this.list();
     };
+
+    /**
+     * Torrent supprimé de la seedbox : la ligne ne sert plus, sauf pour un
+     * brouillon arrivé pas encore rempli (elle porte son remplissage à
+     * l'ouverture ; retirée à sa publication).
+     */
+    private dropUnlessWaiting = (which: SQL) =>
+        this.db
+            .delete(downloads)
+            .where(
+                and(
+                    which,
+                    or(
+                        isNull(downloads.arrivedAt),
+                        isNotNull(downloads.filledAt),
+                    ),
+                ),
+            )
+            .run();
 
     /** Le brouillon a été rempli dans l'éditeur : plus de remplissage. */
     filled = (libraryId: number, folder: string) => {

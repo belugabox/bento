@@ -816,7 +816,13 @@ export const MetadataEditor = ({
 
     // Brouillon téléchargé : rempli d'après ses fiches, une fois les genres,
     // formats, réglages et noms connus chargés (ils servent au calcul).
-    const sheetsFilled = useRef<'waiting' | 'filled' | 'saved'>('waiting');
+    const sheetsFilled = useRef<'waiting' | 'loading' | 'filled' | 'saved'>(
+        'waiting',
+    );
+    // Valeurs saisies à jour, relues à l'arrivée des fiches : un champ
+    // rempli pendant leur lecture n'est pas écrasé.
+    const latestSheet = useRef(currentSheet);
+    latestSheet.current = currentSheet;
     const dataLoading =
         genres.loading ||
         formats.loading ||
@@ -825,7 +831,7 @@ export const MetadataEditor = ({
     useEffect(() => {
         if (!fillFromSheets || sheetsFilled.current !== 'waiting') return;
         if (dataLoading || savedSources.length === 0) return;
-        sheetsFilled.current = 'filled';
+        sheetsFilled.current = 'loading';
         void (async () => {
             setRefreshing(true);
             const results = await Promise.allSettled(
@@ -846,10 +852,16 @@ export const MetadataEditor = ({
                     lines: errors,
                 });
             }
-            if (!loaded.length) return;
+            // Aucune fiche lue : rien de rempli, nouvel essai à la prochaine
+            // ouverture (l'enregistrement ne le marque pas fait).
+            if (!loaded.length) {
+                sheetsFilled.current = 'waiting';
+                return;
+            }
+            sheetsFilled.current = 'filled';
             applyComparison(
                 autoFillValues(
-                    currentSheet,
+                    latestSheet.current,
                     loaded.map((f) => ({
                         site: f.source,
                         values: sheetValues(

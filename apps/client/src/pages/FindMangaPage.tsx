@@ -444,7 +444,7 @@ const GroupItem = ({
     onSearch?: () => void;
     /** Série de Bento à qui il manque des tomes : la compléter. */
     onComplete?: () => void;
-    onDownload: (release: ReleaseResult) => Promise<void>;
+    onDownload: (release: ReleaseResult, groupKey?: string) => Promise<void>;
 }) => {
     // Fiches choisies : lues tout de suite ; fiche trouvée : lue avec sa
     // recherche, et de nouveau à l'ouverture si cette lecture a échoué.
@@ -566,7 +566,7 @@ const GroupItem = ({
                             release={release}
                             sent={isSent(release)}
                             onFiles={() => onFiles(release)}
-                            onDownload={() => onDownload(release)}
+                            onDownload={() => onDownload(release, group.key)}
                         />
                     </Box>
                 ))}
@@ -620,7 +620,7 @@ const ReleaseList = ({
     /** Ce qui apporte des tomes aux séries de Bento en tête. */
     bringsFirst: boolean;
     onComplete: (seriesId: number, series: string) => void;
-    onDownload: (release: ReleaseResult) => Promise<void>;
+    onDownload: (release: ReleaseResult, groupKey?: string) => Promise<void>;
 }) => {
     const groups = useMemo(() => {
         const all = groupReleases(releases, sort, preferDigital);
@@ -1021,11 +1021,16 @@ export const FindMangaPage = () => {
 
     const isSent = (release: ReleaseResult) =>
         release.sent || sentGuids.has(release.guid);
-    const send = async (release: ReleaseResult) => {
+    // Clé du groupe affiché (réuni par fiche, il peut différer de celle du
+    // torrent) : ce sont ses fiches qui ont été choisies.
+    const send = async (
+        release: ReleaseResult,
+        groupKey = groupKeyOf(release),
+    ) => {
         try {
             const status = await sendRelease(
                 release.guid,
-                sheetsOf(groupKeyOf(release)).map(({ site, id }) => ({
+                sheetsOf(groupKey).map(({ site, id }) => ({
                     site,
                     id,
                 })),

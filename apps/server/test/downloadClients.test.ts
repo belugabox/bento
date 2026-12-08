@@ -80,6 +80,8 @@ describe('Prowlarr', () => {
                                 name: 'Books',
                                 subCategories: [
                                     { id: 7030, name: 'Books/Comics' },
+                                    // Sous une catégorie de livres : écartée.
+                                    { id: 7099, name: 'Books/XXX' },
                                 ],
                             },
                             { id: 103030, name: 'Audiobooks' },
@@ -189,6 +191,25 @@ describe('Prowlarr', () => {
             fake(() => new Response('<html>')).fn,
         );
         await expect(html.torrent(results[0]!)).rejects.toThrow('.torrent');
+        // Trop gros pour un .torrent : refusé sans tout lire.
+        const huge = new Prowlarr(
+            'http://prowlarr:9696',
+            'secret',
+            fake(
+                () =>
+                    new Response('d4:infoe', {
+                        headers: { 'Content-Length': String(50 * 1024 ** 2) },
+                    }),
+            ).fn,
+        );
+        await expect(huge.torrent(results[0]!)).rejects.toThrow('.torrent');
+        const streamed = new Prowlarr(
+            'http://prowlarr:9696',
+            'secret',
+            fake(() => new Response(new Uint8Array(11 * 1024 ** 2).fill(0x64)))
+                .fn,
+        );
+        await expect(streamed.torrent(results[0]!)).rejects.toThrow('.torrent');
     });
 
     it('never sends the key to another host', async () => {

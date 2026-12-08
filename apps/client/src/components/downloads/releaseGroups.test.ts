@@ -136,6 +136,44 @@ describe('groupReleases', () => {
             ['Akira', ['b']],
         ]);
     });
+    it('merges a series whose sheet is a series of Bento into it', () => {
+        const inBento = {
+            seriesId: 1,
+            name: 'Mémoire filante',
+            have: [1],
+            adds: [],
+            missing: [],
+            fills: [],
+            count: 1,
+            coverUpdatedAt: null,
+            coverVolumeId: null,
+            coverVolumeVersion: null,
+        };
+        const groups = groupReleases(
+            [
+                release('bento', {
+                    series: 'Memoire filante',
+                    seriesKey: 'memoire filante',
+                    volumes: { from: 1, to: 1 },
+                    inBento,
+                }),
+                release('authors', {
+                    series: 'Memoire Filante Sai Asai',
+                    seriesKey: 'memoire filante sai asai',
+                    volumes: { from: 2, to: 2 },
+                }),
+            ],
+            'seeders',
+        );
+        const sheet = { id: 'Memoire-filante', title: 'Mémoire filante' };
+        const merged = mergeBySheet(groups, () => sheet);
+        expect(
+            merged.map((g) => [g.series, g.releases.map((r) => r.guid)]),
+        ).toEqual([['Mémoire filante', ['bento', 'authors']]]);
+        expect(merged[0]!.inBento).toBe(inBento);
+        // Les groupes d'origine ne sont pas modifiés.
+        expect(groups.map((g) => g.releases.length)).toEqual([1, 1]);
+    });
 });
 
 describe('searchText', () => {
