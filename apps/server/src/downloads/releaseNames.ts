@@ -28,9 +28,13 @@ const MARKED_RANGE =
     /(?:^|[\s(\-[])(?:t|tomes?|vol(?:umes?)?|#)\s*\d{1,3}\s*(?:-|–|à|a|to|~)/i;
 const COMPLETE =
     /\bint[ée]grale\b(?!\s*\d)|\bcompl[eè]te?\b|\b\d{1,3}\s+tomes\b/i;
-// Mentions techniques : la série s'arrête avant (« One Piece FRENCH CBZ »).
+// « T01 T105 », « T01.T105 » (deux marques : le séparateur peut manquer).
+const TWO_MARKS =
+    /(?:^|\s)t(\d{1,3})\s*(?:-|–|à|a|to|~)?\s*t(\d{1,3})(?=$|[\s-])/i;
+// Mentions techniques, ou années de parution : la série s'arrête avant
+// (« One Piece FRENCH CBZ », « One Piece 1997 2025 FR »).
 const TECHNICAL =
-    /\s(?:true)?(?:french|vf|vff|vostfr|multi|cbz|cbr|pdf|epub|ebook|digital|hd|scan|webrip)\b.*$/i;
+    /\s(?:(?:true)?(?:french|fr|vf|vff|vostfr|multi|cbz|cbr|pdf|epub|ebook|digital|hd|scan|webrip)\b|(?:19|20)\d{2}(?=\s|$)).*$/i;
 const TRAILING_WORDS =
     /\s+(?:int[ée]grale|compl[eè]te?|tomes?|vol(?:umes?)?)$/i;
 
@@ -48,19 +52,28 @@ export const parseRelease = (title: string): ReleaseInfo => {
         .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
+    // Crochets ouverts (« Tome [1 à 100] », « [T01.T105] ») : pour les plages.
+    const spaced = clean
+        .replace(/[[\](){}]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
     const french = FRENCH.test(clean);
 
     let volumes: ReleaseInfo['volumes'] = null;
     let kind: VolumeKind | undefined;
     // Ce qui précède le numéro d'un tome seul (« One Piece » de « HS02 »).
     let before = bare;
-    const range = RANGE.exec(bare);
+    const marked = TWO_MARKS.exec(spaced);
+    const range = marked ?? RANGE.exec(spaced);
     const from = range ? Number(range[1]) : NaN;
     const to = range ? Number(range[2]) : NaN;
     if (
         range &&
         to > from &&
-        (MARKED_RANGE.test(bare) || /^\s/.test(range[0]) || range.index === 0)
+        (marked ||
+            MARKED_RANGE.test(spaced) ||
+            /^\s/.test(range[0]) ||
+            range.index === 0)
     ) {
         volumes = { from, to };
     } else {

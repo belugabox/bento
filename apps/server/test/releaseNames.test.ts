@@ -42,6 +42,37 @@ describe('parseRelease', () => {
             false,
         ],
         ['Berserk VOSTFR T05', 'Berserk', { from: 5, to: 5 }, false],
+        // Noms réels (Prowlarr, décembre 2026).
+        [
+            'One.Piece.Tome.[1 à 100].3.HS.Eichiro.Oda.FR.[CBZ]-PRiNTER.PapriKa+',
+            'One Piece',
+            { from: 1, to: 100 },
+            true,
+        ],
+        [
+            'One.Piece.[T01.T105].1997.2025.FR.[CBZ]-CHROMATIQUE',
+            'One Piece',
+            { from: 1, to: 105 },
+            true,
+        ],
+        [
+            'One.Piece.En.Couleurs.[INTEGRALE].FR.[CBZ]-Team.Chromatique',
+            'One Piece En Couleurs',
+            null,
+            true,
+        ],
+        [
+            'One.Piece.T112.Eiichiro.Oda.FR.[CBZ]-Dogbanov',
+            'One Piece',
+            { from: 112, to: 112 },
+            true,
+        ],
+        [
+            'One piece - T109 [CBZ] Fr',
+            'One piece',
+            { from: 109, to: 109 },
+            true,
+        ],
         ['Akira (1984-1993) Intégrale', 'Akira', null, false],
     ])('%s', (title, series, volumes, french) => {
         const info = parseRelease(title);
