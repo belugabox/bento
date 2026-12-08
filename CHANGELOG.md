@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.2.0](https://github.com/belugabox/bento/compare/v1.1.0...v1.2.0) (2026-12-08)
+
+
+### Nouveautés
+
+* **downloads:** back to the previous search, recent searches suggested in the field, and results kept 5 minutes ([9de90fe](https://github.com/belugabox/bento/commit/9de90fe013260c6b3aba478bd054f1849c629dac))
+* **downloads:** choose the categories of each indexer, with default options saved for every device ([b9ea382](https://github.com/belugabox/bento/commit/b9ea3821649c97145c5143afe9a40b8592359e3b))
+* **downloads:** complete the next series by batches of 12, and any series opened ([fac10a7](https://github.com/belugabox/bento/commit/fac10a7a5489ffe1972b9e883114239ff96ff22c))
+* **downloads:** complete the series card with the chosen sheets (rating, age, volumes, authors, genres, summary) ([6a672e2](https://github.com/belugabox/bento/commit/6a672e2a7e462c1fee2c3774d7698774a567bd9e))
+* **downloads:** filter by seeders, readable formats, volumes Bento lacks, age and volume, and digital before scan ([7156d2d](https://github.com/belugabox/bento/commit/7156d2d228fa2bf4ff296ae0c2ec16110ce6d7c6))
+* **downloads:** find mangas in Prowlarr, send them to Transmission and follow them to the drafts ([840c94e](https://github.com/belugabox/bento/commit/840c94efeebb2c2ea2c770d73f926659acd83557))
+* **downloads:** group the results by series in closed accordions, with covers from Bento or Manga-news, and keep the search field from re-rendering the list ([9f532ef](https://github.com/belugabox/bento/commit/9f532efd67c094b90fe3b18570f5bc477012a948))
+* **downloads:** one Prowlarr search per category, as an indexer only gives one page per search ([60594bb](https://github.com/belugabox/bento/commit/60594bb03d5cc4b8d8925f4498e10ffa40c3f5a4))
+* **downloads:** option to keep only the releases named CBZ ([9db0b2f](https://github.com/belugabox/bento/commit/9db0b2fa101c3ddbf4dba289cdecdebea1534a61))
+* **downloads:** pre-choose the Manga-news sheet found for a series, and read it only when its group is opened ([cef14eb](https://github.com/belugabox/bento/commit/cef14eba98c63c17e6155b776a58921ab5559b31))
+* **downloads:** read found sheets with their search (again on opening if it failed), for 12 series, top-aligned covers, and a search button per series ([d667f30](https://github.com/belugabox/bento/commit/d667f306c740ebdda2668487e9f3a0ca234bd760))
+* **downloads:** results always grouped, no more my series switch, and what brings volumes to my series first in the latest releases ([a391d7d](https://github.com/belugabox/bento/commit/a391d7d02bf160b8cbc2c9dce45fe4f157f74e2b))
+* **downloads:** search options for the indexers, the categories and French releases only ([da091a0](https://github.com/belugabox/bento/commit/da091a0b4ad722c923f4849fd65ec340e1f4355c))
+* **downloads:** search with an empty field for the latest comics and manga releases ([723f933](https://github.com/belugabox/bento/commit/723f933fcc9658525a6182974f36ef86a42d6fda))
+* **downloads:** send a torrent without a confirmation dialog, the server checking the free space ([484efb4](https://github.com/belugabox/bento/commit/484efb473a5b3e45a350e40e1be1fdb740ee3309))
+* **downloads:** series to complete, best combination of torrents for their missing volumes, search from the Séries page, and missing volumes filled first in the latest releases ([96acc07](https://github.com/belugabox/bento/commit/96acc07aae79d7605ccc348896a783d4b782caca))
+* **downloads:** torrent contents, volumes a torrent adds, quality tags, merged duplicates, my series filter, hidden series, seedbox cleanup, and names followed by their authors ([12e0da4](https://github.com/belugabox/bento/commit/12e0da49fcb38a581bf9d0c5b4e7b62881e462f5))
+* **downloads:** whole sheet summary in an opened series group ([5fda9f6](https://github.com/belugabox/bento/commit/5fda9f611a6d3507e895faa30200b1d3753967ce))
+
+
+### Corrections
+
+* **downloads:** a new search leaves the completion of a series, whose panel stays without results ([e92a4e8](https://github.com/belugabox/bento/commit/e92a4e89d5a0b0113975f2f970264d058a8c683d))
+* **downloads:** read volume ranges in brackets and cut the series name at years and FR, as in real Prowlarr results ([fcc16b0](https://github.com/belugabox/bento/commit/fcc16b0b794580a70a4a24ab99814941039b2551))
+* **downloads:** review fixes ([cb5ed58](https://github.com/belugabox/bento/commit/cb5ed580776790c565a96ead941557bd4f394063))
+
 ## [1.1.0](https://github.com/belugabox/bento/compare/v1.0.0...v1.1.0) (2026-12-07)
 
 
