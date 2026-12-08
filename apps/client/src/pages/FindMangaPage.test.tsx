@@ -716,7 +716,6 @@ describe('FindMangaPage', () => {
     it('chooses a sheet, then sends the torrent with it', async () => {
         mockServer({
             'GET /downloads/search': [release('A')],
-            'GET /downloads/space': { free: 10 * GB },
             'GET /downloads': { enabled: true, error: null, downloads: [] },
             'GET /metadata/manga-news/search': [
                 { id: 'Gantz', title: 'Gantz', year: '2000' },
@@ -767,19 +766,12 @@ describe('FindMangaPage', () => {
             screen.getByText('Kei et Masaru meurent sous un métro.'),
         ).toBeTruthy();
 
+        // Envoyé tout de suite, sans confirmation.
         fireEvent.click(screen.getByRole('button', { name: 'Télécharger' }));
-        const confirm = await screen.findByRole('dialog', {
-            name: 'Télécharger',
-        });
-        expect(
-            await within(confirm).findByText(
-                /Place libre sur la seedbox : 10 Go/,
-            ),
-        ).toBeTruthy();
-        fireEvent.click(
-            within(confirm).getByRole('button', { name: 'Télécharger' }),
-        );
         expect(await screen.findByText('Envoyé')).toBeTruthy();
+        expect(
+            screen.queryByRole('dialog', { name: 'Télécharger' }),
+        ).toBeNull();
         expect(requests.find(([method]) => method === 'POST')?.[2]).toEqual({
             guid: 'A',
             sources: [{ site: 'manga-news', id: 'Gantz' }],

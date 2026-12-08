@@ -57,6 +57,9 @@ const OPTIONS_KEY = 'findOptions';
 const HIDDEN_KEY = 'findHidden';
 // Plage de tomes lue dans un nom : au-delà, une année ou un numéro étrange.
 const MAX_RANGE = 500;
+
+const gigabytes = (bytes: number) =>
+    `${(bytes / 1024 ** 3).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`;
 // Ménage de la seedbox : torrents terminés et rapatriés.
 export type SeedboxTorrent = {
     hash: string;
@@ -587,6 +590,14 @@ export class Downloads {
             throw notFound('Résultat oublié : relance la recherche');
         }
         const library = this.library();
+        // Plus de confirmation dans la page : la place est vérifiée ici
+        // (inconnue : envoyé quand même).
+        const { free } = await this.space().catch(() => ({ free: null }));
+        if (free !== null && release.size > free) {
+            throw badRequest(
+                `Pas assez de place sur la seedbox : ${gigabytes(release.size)} pour ${gigabytes(free)} libres`,
+            );
+        }
         const torrent = await this.torrentOf(guid);
         const added = await this.transmission.add(
             torrent,

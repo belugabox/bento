@@ -18,6 +18,7 @@ import {
     Text,
     TextInput,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import {
     IconAdjustments,
     IconArrowDown,
@@ -41,7 +42,6 @@ import { PageLoader } from '@/components/PageLoader';
 import { FilesModal } from '@/components/downloads/FilesModal';
 import { SearchOptionsModal } from '@/components/downloads/SearchOptionsModal';
 import { SeedboxPanel } from '@/components/downloads/SeedboxPanel';
-import { SendModal } from '@/components/downloads/SendModal';
 import { SentList } from '@/components/downloads/SentList';
 import {
     type ChosenSheet,
@@ -95,6 +95,7 @@ import {
     saveFindOptions,
     saveHiddenSeries,
     searchReleases,
+    sendRelease,
     seriesCoverUrl,
 } from '@/services/api';
 import { useQuery } from '@/services/useQuery';
@@ -255,6 +256,49 @@ const ReleaseBadges = ({
 };
 
 /** Un torrent, dans la liste sans regroupement. */
+/**
+ * Envoi direct à Transmission, sans confirmation : la place libre est
+ * vérifiée par le serveur, l'issue dite par une notification.
+ */
+const SendButton = ({
+    sent,
+    compact = false,
+    onDownload,
+}: {
+    sent: boolean;
+    compact?: boolean;
+    onDownload: () => Promise<void>;
+}) => {
+    const [busy, setBusy] = useState(false);
+    const send = () => {
+        setBusy(true);
+        void onDownload().finally(() => setBusy(false));
+    };
+    return compact ? (
+        <ActionIcon
+            variant="light"
+            size="lg"
+            onClick={send}
+            loading={busy}
+            disabled={sent}
+            aria-label="Télécharger"
+            title="Télécharger"
+        >
+            <IconDownload size={18} />
+        </ActionIcon>
+    ) : (
+        <Button
+            size="xs"
+            leftSection={<IconDownload size={14} />}
+            onClick={send}
+            loading={busy}
+            disabled={sent}
+        >
+            Télécharger
+        </Button>
+    );
+};
+
 const ReleaseRow = ({
     release,
     sheets,
@@ -268,7 +312,7 @@ const ReleaseRow = ({
     sent: boolean;
     onSheets: () => void;
     onFiles: () => void;
-    onDownload: () => void;
+    onDownload: () => Promise<void>;
 }) => (
     <Paper withBorder p="sm">
         <Stack gap={6}>
@@ -302,14 +346,7 @@ const ReleaseRow = ({
                 >
                     Contenu
                 </Button>
-                <Button
-                    size="xs"
-                    leftSection={<IconDownload size={14} />}
-                    onClick={onDownload}
-                    disabled={sent}
-                >
-                    Télécharger
-                </Button>
+                <SendButton sent={sent} onDownload={onDownload} />
             </Group>
         </Stack>
     </Paper>
@@ -328,7 +365,7 @@ const CompactRow = ({
     release: ReleaseResult;
     sent: boolean;
     onFiles: () => void;
-    onDownload: () => void;
+    onDownload: () => Promise<void>;
 }) => (
     <Group gap="sm" wrap="nowrap" py={6}>
         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
@@ -354,16 +391,7 @@ const CompactRow = ({
         >
             <IconListDetails size={18} />
         </ActionIcon>
-        <ActionIcon
-            variant="light"
-            size="lg"
-            onClick={onDownload}
-            disabled={sent}
-            aria-label="Télécharger"
-            title="Télécharger"
-        >
-            <IconDownload size={18} />
-        </ActionIcon>
+        <SendButton compact sent={sent} onDownload={onDownload} />
     </Group>
 );
 
@@ -494,7 +522,7 @@ const GroupItem = ({
     onHide?: () => void;
     /** Chercher la série seule, par son nom. */
     onSearch?: () => void;
-    onDownload: (release: ReleaseResult) => void;
+    onDownload: (release: ReleaseResult) => Promise<void>;
 }) => {
     // Fiches choisies : lues tout de suite ; fiche trouvée : lue avec sa
     // recherche, et de nouveau à l'ouverture si cette lecture a échoué.
@@ -645,7 +673,7 @@ const ReleaseList = ({
     /** Recherche en cours, et nouvelle recherche par le nom d'une série. */
     query: string;
     onSearch: (text: string) => void;
-    onDownload: (release: ReleaseResult) => void;
+    onDownload: (release: ReleaseResult) => Promise<void>;
 }) => {
     const groups = useMemo(
         () => (grouped ? groupReleases(releases, sort) : []),
@@ -972,7 +1000,6 @@ export const FindMangaPage = () => {
     };
     const [sentGuids, setSentGuids] = useState<Set<string>>(new Set());
     const [picking, setPicking] = useState<Picking | null>(null);
-    const [sending, setSending] = useState<ReleaseResult | null>(null);
     const arrived = useRef<Set<number> | null>(null);
 
     const update = (changes: Record<string, string | null>) => {
@@ -1035,7 +1062,28 @@ export const FindMangaPage = () => {
 
     const isSent = (release: ReleaseResult) =>
         release.sent || sentGuids.has(release.guid);
-    const sendingKey = sending ? groupKeyOf(sending) : null;
+    const send = async (release: ReleaseResult) => {
+        try {
+            const status = await sendRelease(
+                release.guid,
+                sheetsOf(groupKeyOf(release)).map(({ site, id }) => ({
+                    site,
+                    id,
+                })),
+            );
+            setSentGuids((all) => new Set(all).add(release.guid));
+            setDownloads(status.downloads);
+            notifications.show({
+                message: `Envoyé à Transmission : ${release.title}`,
+            });
+        } catch (error) {
+            notifications.show({
+                color: 'red',
+                title: 'Téléchargement refusé',
+                message: (error as Error).message,
+            });
+        }
+    };
     return (
         <Stack>
             <PageHeader
@@ -1152,7 +1200,7 @@ export const FindMangaPage = () => {
                                             update({ q: text });
                                             window.scrollTo({ top: 0 });
                                         }}
-                                        onDownload={setSending}
+                                        onDownload={send}
                                     />
                                 </>
                             )
@@ -1192,17 +1240,6 @@ export const FindMangaPage = () => {
                 onChoose={(chosen) => {
                     if (!picking) return;
                     setSheets((all) => ({ ...all, [picking.key]: chosen }));
-                }}
-            />
-            <SendModal
-                release={sending}
-                sheets={sendingKey ? sheetsOf(sendingKey) : []}
-                onClose={() => setSending(null)}
-                onSent={(list) => {
-                    if (sending) {
-                        setSentGuids((all) => new Set(all).add(sending.guid));
-                    }
-                    setDownloads(list);
                 }}
             />
         </Stack>

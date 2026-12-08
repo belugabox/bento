@@ -363,6 +363,17 @@ describe('send and follow', () => {
         ).rejects.toThrow('relance la recherche');
     });
 
+    it('refuses a torrent bigger than the free space of the seedbox', async () => {
+        const { downloads } = service([
+            release('big', 'Gantz Integrale', { size: 6_000_000 }),
+        ]);
+        await downloads.search('Gantz');
+        await expect(downloads.send('big', [], null)).rejects.toThrow(
+            'Pas assez de place sur la seedbox',
+        );
+        expect((await downloads.list()).downloads).toEqual([]);
+    });
+
     it('waits for complete files in _draft, then gives the sheets to the draft', async () => {
         const { downloads, transmission } = service([
             release('g1', 'Akira T01-T02 FRENCH'),

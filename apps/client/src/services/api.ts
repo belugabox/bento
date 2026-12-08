@@ -447,7 +447,6 @@ export type FindOptions = Awaited<ReturnType<typeof fetchFindOptions>>;
 export const saveFindOptions = (options: FindOptions) =>
     json(api.downloads.options.$put({ json: options }));
 export type ReleaseResult = Awaited<ReturnType<typeof searchReleases>>[number];
-export const fetchDownloadSpace = () => json(api.downloads.space.$get());
 export const sendRelease = (guid: string, sources: SourceLink[]) =>
     json(api.downloads.$post({ json: { guid, sources } }));
 export const pauseDownload = (downloadId: number) =>
