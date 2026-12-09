@@ -191,13 +191,31 @@ describe('MetadataEditor', () => {
     it('keeps what is typed when the page re-renders', () => {
         const { rerender } = render(<Editor />);
 
-        fireEvent.change(numberOf(1), { target: { value: '1' } });
+        fireEvent.change(numberOf(1), { target: { value: '5' } });
         rerender(<Editor />);
 
-        expect(numberOf(1).value).toBe('1');
+        expect(numberOf(1).value).toBe('5');
+        // Les deux tomes : numéros lus dans les noms de fichiers à
+        // l'ouverture.
         expect(
-            screen.getByRole('button', { name: /Enregistrer \(1\)/ }),
+            screen.getByRole('button', { name: /Enregistrer \(2\)/ }),
         ).toBeTruthy();
+    });
+
+    it('reads the numbers of a draft from its file names when it opens', () => {
+        render(<Editor />);
+
+        // Numéros seulement : l'année et la série restent à remplir.
+        expect(numberOf(1).value).toBe('1');
+        expect(numberOf(2).value).toBe('2');
+        expect(numberOf(1).getAttribute('data-changed')).toBe('true');
+        expect(
+            (
+                screen.getByLabelText(
+                    'Année de Gantz T01 (2017).cbz',
+                ) as HTMLInputElement
+            ).value,
+        ).toBe('');
     });
 
     it('fills numbers and years from the file names, then saves only the changes', async () => {
@@ -357,9 +375,11 @@ describe('MetadataEditor', () => {
 
         // L'âge quitte les genres du fichier, les mots inconnus vont aux thèmes.
         expect(requests[0]?.[2]).toEqual({
-            updates: volumes().map((volume) => ({
+            updates: volumes().map((volume, i) => ({
                 path: volume.path,
                 changes: {
+                    // Lu dans le nom du fichier à l'ouverture.
+                    Number: String(i + 1),
                     Genre: 'Comédie',
                     Tags: 'Shonen, Espions, famille',
                 },
@@ -376,12 +396,16 @@ describe('MetadataEditor', () => {
             name: 'Nom',
         }) as HTMLInputElement;
 
+        // Numéros lus à l'ouverture : déjà changés.
+        const originals = () =>
+            screen.queryAllByRole('button', {
+                name: 'Voir la valeur d’origine',
+            });
+        expect(originals()).toHaveLength(2);
         fireEvent.change(name, { target: { value: 'Gantz:G' } });
         expect(name.getAttribute('data-changed')).toBe('true');
         // Au toucher (tablette) : la valeur s'affiche, puis on y revient.
-        fireEvent.click(
-            screen.getByRole('button', { name: 'Voir la valeur d’origine' }),
-        );
+        fireEvent.click(originals()[0]!);
         expect(await screen.findByText('Gantz')).toBeTruthy();
         fireEvent.click(
             screen.getByRole('button', { name: 'Revenir à cette valeur' }),
@@ -389,15 +413,11 @@ describe('MetadataEditor', () => {
 
         expect(name.value).toBe('Gantz');
         expect(name.getAttribute('data-changed')).toBeNull();
-        expect(
-            screen.queryByRole('button', { name: 'Voir la valeur d’origine' }),
-        ).toBeNull();
+        expect(originals()).toHaveLength(2);
 
         // Un champ vide à l'origine.
         fireEvent.change(numberOf(1), { target: { value: '7' } });
-        fireEvent.click(
-            screen.getByRole('button', { name: 'Voir la valeur d’origine' }),
-        );
+        fireEvent.click(originals()[0]!);
         expect(await screen.findByText('(vide)')).toBeTruthy();
         fireEvent.click(
             screen.getByRole('button', { name: 'Revenir à cette valeur' }),
@@ -893,11 +913,12 @@ describe('MetadataEditor', () => {
         });
 
         expect(save).toHaveBeenCalledWith({ formatId: 1, age: 12 });
-        // Le ComicInfo reçoit la classification la plus proche, plus stricte.
+        // Le ComicInfo reçoit la classification la plus proche, plus stricte
+        // (et le numéro lu à l'ouverture).
         expect(
             (requests[0]?.[2] as { updates: { changes: object }[] }).updates[0]
                 ?.changes,
-        ).toEqual({ AgeRating: 'Teen' });
+        ).toEqual({ Number: '1', AgeRating: 'Teen' });
     });
 
     it('saves the series status alone, with its own message', async () => {
@@ -908,7 +929,10 @@ describe('MetadataEditor', () => {
                     libraryId={1}
                     kind="manga"
                     mode="drafts"
-                    volumes={volumes()}
+                    volumes={volumes().map((v, i) => ({
+                        ...v,
+                        comicInfo: { ...v.comicInfo, Number: String(i + 1) },
+                    }))}
                     status={{ value: null, save }}
                     onChanged={() => {}}
                 />
@@ -1371,6 +1395,206 @@ describe('MetadataEditor', () => {
                 }) as HTMLInputElement
             ).value,
         ).toBe('Gantz');
+    });
+
+    /** Série publiée « Gantz » (id 5) avec sa fiche Bedetheque. */
+    const gantzWithSheet = (volumesAnswer: () => Promise<unknown>) =>
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+            const url = String(input);
+            const body = url.startsWith('/api/series?')
+                ? [{ id: 5, name: 'Gantz' }]
+                : url.startsWith('/api/series/5')
+                  ? {
+                        name: 'Gantz',
+                        formatId: 1,
+                        age: 16,
+                        status: 'completed',
+                        readingMode: null,
+                        startYear: 2000,
+                        endYear: 2013,
+                        sources: [{ site: 'bedetheque', id: '25654' }],
+                        volumes: [
+                            {
+                                number: '1',
+                                title: null,
+                                admin: {
+                                    file: 'Gantz/Gantz #01 (2000).cbz',
+                                    comicInfo: { Series: 'Gantz' },
+                                },
+                            },
+                        ],
+                    }
+                  : url.includes('/metadata/bedetheque/volumes')
+                    ? await volumesAnswer()
+                    : url.endsWith('/publish')
+                      ? { published: [], failures: [] }
+                      : { updated: [], failures: [] };
+            return new Response(JSON.stringify(body), {
+                headers: { 'Content-Type': 'application/json' },
+            });
+        });
+    const GANTZ_ALBUMS = [
+        { kind: 'volume', number: 3, title: 'Le retour', year: 2003 },
+    ];
+    const newVolume = (): EditorVolume[] => [
+        {
+            path: '_draft/Gantz/Gantz T03.cbz',
+            name: 'Gantz T03.cbz',
+            comicInfo: {},
+            cover: null,
+        },
+    ];
+    const fieldValue = (label: string) =>
+        (screen.getByLabelText(label) as HTMLInputElement).value;
+
+    it('fills numbers and titles of new volumes from the joined series sheets, without « Remplir »', async () => {
+        gantzWithSheet(async () => GANTZ_ALBUMS);
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={newVolume()}
+                    classification={{
+                        formatId: null,
+                        age: null,
+                        save: vi.fn(),
+                    }}
+                    existingSeriesId={5}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+
+        await vi.waitFor(() =>
+            expect(fieldValue('Titre de Gantz T03.cbz')).toBe('Le retour'),
+        );
+        expect(fieldValue('Numéro de Gantz T03.cbz')).toBe('3');
+        expect(fieldValue('Année de Gantz T03.cbz')).toBe('2003');
+    });
+
+    it('ignores the sheets of a series left before they arrive', async () => {
+        let answer: (value: unknown) => void = () => {};
+        gantzWithSheet(() => new Promise((resolve) => (answer = resolve)));
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={newVolume()}
+                    classification={{
+                        formatId: null,
+                        age: null,
+                        save: vi.fn(),
+                    }}
+                    existingSeriesId={5}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        await vi.waitFor(() =>
+            expect(
+                (
+                    screen.getByRole('textbox', {
+                        name: 'Ajouter à une série existante',
+                    }) as HTMLInputElement
+                ).value,
+            ).toBe('Gantz'),
+        );
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'Ne pas ajouter à cette série',
+            }),
+        );
+        await act(async () => answer(GANTZ_ALBUMS));
+        // Le numéro, lu à l'ouverture, reste ; pas le titre de la fiche.
+        expect(fieldValue('Numéro de Gantz T03.cbz')).toBe('3');
+        expect(fieldValue('Titre de Gantz T03.cbz')).toBe('');
+    });
+
+    it('warns before replacing a published volume of the joined series', async () => {
+        const fetch = gantzWithSheet(async () => []);
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={[
+                        {
+                            path: '_draft/Gantz/Gantz T01.cbz',
+                            name: 'Gantz T01.cbz',
+                            comicInfo: { Series: 'Gantz', Number: '1' },
+                            cover: null,
+                        },
+                    ]}
+                    existingSeriesId={5}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+
+        expect(
+            await screen.findByText('→ #01 · remplace le tome publié'),
+        ).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /Publier/ }));
+        expect(await screen.findByText('Gantz #01 (2000)')).toBeTruthy();
+        const published = () =>
+            fetch.mock.calls.filter(([url]) =>
+                String(url).endsWith('/publish'),
+            );
+        expect(published()).toHaveLength(0);
+
+        await act(async () => {
+            fireEvent.click(
+                screen.getByRole('button', { name: 'Remplacer et publier' }),
+            );
+        });
+        expect(published()).toHaveLength(1);
+    });
+
+    it('shows the sheets of the joined series, and those the draft adds', async () => {
+        gantzWithSheet(async () => []);
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={newVolume()}
+                    classification={{
+                        formatId: null,
+                        age: null,
+                        sources: [
+                            { site: 'bedetheque', id: '999' },
+                            { site: 'manga-news', id: 'Gantz' },
+                        ],
+                        save: vi.fn(),
+                    }}
+                    existingSeriesId={5}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+
+        // Celle de la série l'emporte sur son site, et ne s'oublie pas ici ;
+        // celle de Manga-news du téléchargement lui sera ajoutée.
+        expect(await screen.findByText('Manga-news (ajoutée)')).toBeTruthy();
+        expect(
+            screen
+                .getByRole('link', { name: 'Bedetheque' })
+                .getAttribute('href'),
+        ).toContain('25654');
+        expect(
+            screen.queryByRole('button', {
+                name: 'Oublier la fiche Bedetheque',
+            }),
+        ).toBeNull();
+        expect(
+            screen.getByRole('button', { name: 'Oublier la fiche Manga-news' }),
+        ).toBeTruthy();
     });
 
     it('takes the format and age of the published series it joins', async () => {

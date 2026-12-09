@@ -59,7 +59,7 @@ export {
 } from './metadata/sourceLink';
 export { parseVolumeFileName } from './archive/fileName';
 export type { ComicInfo } from './archive/comicInfo';
-export { publicationPathOf } from './library/publication';
+export { publicationPathOf, volumeKeyOf } from './library/publication';
 export { groupSortKey } from './library/groupSort';
 export {
     type Completeness,

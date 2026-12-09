@@ -20,6 +20,7 @@ import {
     isMixed,
     isSeriesFieldChanged,
     joinSeries,
+    replacedVolumes,
     rowOptions,
     searchNameOf,
     seriesValue,
@@ -725,5 +726,23 @@ describe('autoFillValues', () => {
                 DEFAULT_SOURCE_PRIORITY,
             ),
         ).toEqual({ Publisher: 'Tonkam', Period: '2000 – 2013' });
+    });
+});
+
+describe('replacedVolumes', () => {
+    it('finds the published volumes a draft would replace, whatever their year', () => {
+        const replaced = replacedVolumes(
+            [
+                { path: '_draft/a.cbz', target: 'Gantz/Gantz #01 (2017).cbz' },
+                { path: '_draft/b.cbz', target: 'Gantz/Gantz #02.cbz' },
+                {
+                    path: '_draft/c.cbz',
+                    target: 'Gantz/Gantz - Part 2 #01.cbz',
+                },
+                { path: '_draft/d.cbz', target: null },
+            ],
+            ['Gantz/Gantz #01 (2000).cbz', 'Gantz/Gantz - Part 1 #01.cbz'],
+        );
+        expect([...replaced]).toEqual([['_draft/a.cbz', 'Gantz #01 (2000)']]);
     });
 });

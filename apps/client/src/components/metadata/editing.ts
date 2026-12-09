@@ -15,6 +15,7 @@ import {
     kindOfWord,
     parseVolumeFileName,
     periodText,
+    volumeKeyOf,
     volumeNumbering,
 } from '@server/types';
 
@@ -158,12 +159,14 @@ const fillable = (current: unknown, overwrite: boolean) =>
 /**
  * Numéro, année, groupement (et série si vide) lus dans les noms de
  * fichiers.
- * Sans `overwrite`, seuls les champs vides sont remplis.
+ * Sans `overwrite`, seuls les champs vides sont remplis. `numbersOnly` :
+ * numéro et type seulement, des tomes sans numéro (brouillon ouvert).
  */
 export const fillFromFileNames = (
     edits: Edits,
     volumes: EditableVolume[],
     overwrite: boolean,
+    numbersOnly = false,
 ): Edits => {
     let next = edits;
     for (const volume of volumes) {
@@ -171,6 +174,9 @@ export const fillFromFileNames = (
             volume.name.replace(/\.cb[zr]$/i, ''),
         );
         const info = next[volume.path] ?? {};
+        if (numbersOnly && (!isEmpty(info.Number) || !parsed.number)) {
+            continue;
+        }
         if (
             parsed.number &&
             fillable(info.Number, overwrite) &&
@@ -182,6 +188,7 @@ export const fillFromFileNames = (
         if (parsed.kind && (overwrite || !kindOfWord(info.Format))) {
             next = setVolumeKind(next, volume.path, parsed.kind);
         }
+        if (numbersOnly) continue;
         // Pas de titre par défaut (« Tome N ») : il est facultatif.
         if (parsed.year && fillable(info.Year, overwrite)) {
             next = setVolumeField(next, volume.path, 'Year', parsed.year);
@@ -209,6 +216,34 @@ export const targetLabel = (target: string) => {
     return folder && file.startsWith(folder)
         ? file.slice(folder.length).replace(/^[\s\-–]+/, '') || file
         : file;
+};
+
+/**
+ * Tomes publiés que la publication remplacerait, par chemin du brouillon :
+ * même série, groupe, type et numéro, quelle que soit l'année (comme le
+ * serveur, `volumeKeyOf`). La valeur : le nom du tome publié, sans
+ * extension.
+ */
+export const replacedVolumes = (
+    destinations: { path: string; target: string | null }[],
+    publishedFiles: string[],
+) => {
+    const baseName = (file: string) => file.split('/').pop()!;
+    const published = new Map(
+        publishedFiles
+            .filter((file) => /\.cbz$/i.test(file))
+            .map((file) => [
+                volumeKeyOf(baseName(file)),
+                baseName(file).replace(/\.cbz$/i, ''),
+            ]),
+    );
+    const replaced = new Map<string, string>();
+    for (const { path, target } of destinations) {
+        if (!target || target === path) continue;
+        const name = published.get(volumeKeyOf(baseName(target)));
+        if (name) replaced.set(path, name);
+    }
+    return replaced;
 };
 
 /** Emplacements où arriveraient plusieurs tomes (même groupe et numéro). */

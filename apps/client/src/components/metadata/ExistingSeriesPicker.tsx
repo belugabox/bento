@@ -1,7 +1,7 @@
 import { Select } from '@mantine/core';
 import { useEffect, useRef, useState } from 'react';
 
-import { type ComicInfo, compareNames } from '@server/types';
+import { type ComicInfo, type SourceLink, compareNames } from '@server/types';
 
 import { volumeLabel } from '@/components/readingStatus';
 import { fetchSeries, fetchSeriesList } from '@/services/api';
@@ -16,12 +16,17 @@ export type JoinedSeries = {
     /** Parution de l'édition d'origine (signalé : pas reprise). */
     startYear: number | null;
     endYear: number | null;
+    /** Fiches en ligne de la série : titres et années des nouveaux tomes. */
+    sources: SourceLink[];
+    /** Fichiers de ses tomes : ceux qu'un brouillon remplacerait. */
+    files: string[];
 };
 
 /**
  * Choix d'une série déjà publiée, pour y ajouter les tomes d'un dossier de
  * brouillons : `onJoin` reçoit son nom, le ComicInfo de son premier tome et
- * ses réglages de Bento (format, âge, statut, mode de lecture, parution) ;
+ * ses réglages de Bento (format, âge, statut, mode de lecture, parution,
+ * fiches en ligne) et les fichiers de ses tomes ;
  * `onLeave` est appelé quand le choix est effacé. `suggestedId` : série
  * publiée du nom des brouillons, choisie d'elle-même (une fois :
  * `onSuggested`).
@@ -79,6 +84,10 @@ export const ExistingSeriesPicker = ({
                 readingMode: details.readingMode,
                 startYear: details.startYear,
                 endYear: details.endYear,
+                sources: details.sources ?? [],
+                files: details.volumes.flatMap((v) =>
+                    v.admin ? [v.admin.file] : [],
+                ),
             });
         } catch (e) {
             if (latest.current === value) setError((e as Error).message);

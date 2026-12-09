@@ -31,7 +31,7 @@ import { MergeDraftsModal } from '@/components/MergeDraftsModal';
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
 import { completenessColor } from '@/components/completeness';
-import { draftLabel } from '@/components/draftLabel';
+import { draftLabel, draftVolumesLabel } from '@/components/draftLabel';
 import { CoverPicker } from '@/components/metadata/CoverPicker';
 import { MetadataEditor } from '@/components/metadata/MetadataEditor';
 import {
@@ -192,7 +192,17 @@ export const DraftsPage = () => {
                 )
             }
             label={folderLabel(f.folder)}
-            description={`${f.files.length} tome(s)`}
+            // Tomes d'une série déjà publiée : laquelle, et lesquels.
+            description={
+                f.publishedName
+                    ? [
+                          `Nouveaux tomes de ${f.publishedName}`,
+                          draftVolumesLabel(f.files.map((file) => file.name)),
+                      ]
+                          .filter(Boolean)
+                          .join(' : ')
+                    : `${f.files.length} tome(s)`
+            }
             // Fiche de la future série, comme dans l'éditeur (enregistrée).
             rightSection={
                 f.completeness && (

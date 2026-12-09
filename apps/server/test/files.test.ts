@@ -159,6 +159,7 @@ describe('drafts', () => {
                 seriesName: expect.any(String),
                 mergeKey: expect.any(String),
                 seriesId: null,
+                publishedName: null,
                 status: null,
                 readingMode: null,
                 formatId: null,
@@ -182,6 +183,7 @@ describe('drafts', () => {
                 seriesName: expect.any(String),
                 mergeKey: expect.any(String),
                 seriesId: null,
+                publishedName: null,
                 status: null,
                 readingMode: null,
                 formatId: null,
@@ -208,6 +210,7 @@ describe('drafts', () => {
                 seriesName: expect.any(String),
                 mergeKey: expect.any(String),
                 seriesId: null,
+                publishedName: null,
                 status: null,
                 readingMode: null,
                 formatId: null,
@@ -252,6 +255,24 @@ describe('drafts', () => {
             ['_draft/Gantz T02', gantz.id],
             ['_draft/Spirale', null],
         ]);
+    });
+
+    it('joins a draft without ComicInfo by the name guessed from its folder', async () => {
+        await writeCbz(ctx.file('Dr. Stone/Dr. Stone T01.cbz'), {
+            comicInfo: '<Series>Dr. Stone</Series><Number>1</Number>',
+        });
+        await ctx.scanner.scan(ctx.library.id);
+        await writeCbz(ctx.file('_draft/Dr.Stone.T02.FRENCH/Dr.Stone.T02.cbz'));
+        const stone = (await call('/series')).body.find(
+            (s: { name: string }) => s.name === 'Dr. Stone',
+        );
+
+        const { body } = await call(`/libraries/${ctx.library.id}/drafts`);
+
+        expect(body[0]).toMatchObject({
+            seriesId: stone.id,
+            publishedName: 'Dr. Stone',
+        });
     });
 
     it('gives the completeness of the future series, as the editor shows it', async () => {
