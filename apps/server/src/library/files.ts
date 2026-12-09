@@ -519,14 +519,22 @@ export class LibraryFiles {
         const autoFill = autoFillFolders(this.db, libraryId);
         // Séries publiées, par nom (sans casse) : un dossier de ce nom les
         // rejoint (l'éditeur reprend leurs informations).
+        const publishedRows = this.db
+            .select({ id: series.id, name: series.name })
+            .from(series)
+            .where(eq(series.libraryId, libraryId))
+            .all();
         const published = new Map(
-            this.db
-                .select({ id: series.id, name: series.name })
-                .from(series)
-                .where(eq(series.libraryId, libraryId))
-                .all()
-                .map((s) => [s.name.trim().toLowerCase(), s.id]),
+            publishedRows.map((s) => [s.name.trim().toLowerCase(), s]),
         );
+        // Sans ComicInfo (torrent), le nom deviné du dossier : rapproché à
+        // l'écriture près (« Dr.Stone » = « Dr. Stone »), s'il ne désigne
+        // qu'une série.
+        const byKey = new Map<string, (typeof publishedRows)[number] | null>();
+        for (const row of publishedRows) {
+            const key = seriesNameKey(row.name);
+            byKey.set(key, byKey.has(key) ? null : row);
+        }
         return [...folders].map(([folder, files]) => {
             const draft = settings.get(folder);
             const sources = parseSources(draft?.sources);
@@ -543,13 +551,17 @@ export class LibraryFiles {
             // dossier par tome (« Fusionner »).
             const seriesName =
                 fields.name?.trim() || guessSeriesName(folder) || folder;
+            const joined =
+                (name && published.get(name)) ||
+                byKey.get(seriesNameKey(seriesName));
             return {
                 folder,
                 files,
                 seriesName,
                 mergeKey: seriesNameKey(seriesName),
                 // Série publiée du même nom, que ces tomes rejoindront.
-                seriesId: (name && published.get(name)) || null,
+                seriesId: joined?.id ?? null,
+                publishedName: joined?.name ?? null,
                 status: draft?.status ?? null,
                 readingMode: draft?.readingMode ?? null,
                 formatId: draft?.formatId ?? null,

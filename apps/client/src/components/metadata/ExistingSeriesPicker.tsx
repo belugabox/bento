@@ -18,13 +18,15 @@ export type JoinedSeries = {
     endYear: number | null;
     /** Fiches en ligne de la série : titres et années des nouveaux tomes. */
     sources: SourceLink[];
+    /** Fichiers de ses tomes : ceux qu'un brouillon remplacerait. */
+    files: string[];
 };
 
 /**
  * Choix d'une série déjà publiée, pour y ajouter les tomes d'un dossier de
  * brouillons : `onJoin` reçoit son nom, le ComicInfo de son premier tome et
  * ses réglages de Bento (format, âge, statut, mode de lecture, parution,
- * fiches en ligne) ;
+ * fiches en ligne) et les fichiers de ses tomes ;
  * `onLeave` est appelé quand le choix est effacé. `suggestedId` : série
  * publiée du nom des brouillons, choisie d'elle-même (une fois :
  * `onSuggested`).
@@ -83,6 +85,9 @@ export const ExistingSeriesPicker = ({
                 startYear: details.startYear,
                 endYear: details.endYear,
                 sources: details.sources ?? [],
+                files: details.volumes.flatMap((v) =>
+                    v.admin ? [v.admin.file] : [],
+                ),
             });
         } catch (e) {
             if (latest.current === value) setError((e as Error).message);

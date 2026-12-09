@@ -12,6 +12,7 @@ import {
     Group,
     Image,
     Menu,
+    Modal,
     NumberInput,
     Paper,
     Popover,
@@ -116,6 +117,7 @@ import {
     isMixed,
     isSeriesFieldChanged,
     joinSeries,
+    replacedVolumes,
     revertSeriesField,
     searchNameOf,
     seriesValue,
@@ -428,7 +430,13 @@ export const MetadataEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const readable = useMemo(() => volumes.filter((v) => !v.error), [dataKey]);
     const paths = readable.map((v) => v.path);
-    const [edits, setEdits] = useState<Edits>(() => initialEdits(readable));
+    // Brouillons : numéros des tomes qui n'en ont pas lus dans les noms de
+    // fichiers dès l'ouverture (à relire, puis enregistrer).
+    const startEdits = (list: EditorVolume[]) =>
+        mode === 'drafts'
+            ? fillFromFileNames(initialEdits(list), list, false, true)
+            : initialEdits(list);
+    const [edits, setEdits] = useState<Edits>(() => startEdits(readable));
     // État affiché, lu après une attente (remplissage des tomes).
     const editsRef = useRef(edits);
     editsRef.current = edits;
@@ -441,10 +449,17 @@ export const MetadataEditor = ({
         status: string;
         mode: string;
         period: string;
+        sources: SourceLink[];
     }>(undefined);
     // Choix de série successifs : les tomes ne sont remplis que d'après les
     // fiches du dernier.
     const joinCount = useRef(0);
+    // Série publiée rejointe : ses fiches (gardées à la publication) et les
+    // fichiers de ses tomes (qu'un brouillon remplacerait).
+    const [joinedSeries, setJoinedSeries] = useState<{
+        sources: SourceLink[];
+        files: string[];
+    }>();
     const [pickerKey, setPickerKey] = useState(0);
     // Brouillons au nom d'une série publiée : choisie d'elle-même, une seule
     // fois (pas après « Annuler » ni un choix effacé).
@@ -578,8 +593,9 @@ export const MetadataEditor = ({
     // Nouvelles données (après enregistrement) : repartir de celles-ci. Le
     // choix d'une série existante est alors acquis : plus rien à annuler.
     useEffect(() => {
-        setEdits(initialEdits(readable));
+        setEdits(startEdits(readable));
         beforeJoin.current = undefined;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [readable]);
     const original = useMemo(() => initialEdits(readable), [readable]);
     const seriesChanged = (field: SeriesField) =>
@@ -641,6 +657,17 @@ export const MetadataEditor = ({
         ]),
     );
     const sharedVolumes = sharedTargets([...sameVolumeOf.values()]);
+    // Tomes déjà publiés que la publication remplacerait.
+    const replaced = replacedVolumes(
+        destinations.map((d) => ({ path: d.volume.path, target: d.target })),
+        joinedSeries?.files ?? [],
+    );
+    const replacedToMove = toMove.filter((d) => replaced.has(d.volume.path));
+    /** Fiche de la série publiée rejointe (gardée telle quelle). */
+    const ofJoinedSeries = (link: SourceLink) =>
+        !!joinedSeries?.sources.some(
+            (l) => l.site === link.site && l.id === link.id,
+        );
     const duplicated = (path: string) =>
         sharedVolumes.has(sameVolumeOf.get(path) ?? '');
     // Groupes déjà saisis (suggérés pour les autres tomes), dans l'ordre
@@ -1021,7 +1048,10 @@ export const MetadataEditor = ({
         next.go();
     };
 
+    // Publication qui remplacerait des tomes publiés : confirmée d'abord.
+    const [confirmReplace, setConfirmReplace] = useState(false);
     const publish = async () => {
+        setConfirmReplace(false);
         setBusy('publish');
         setReport(undefined);
         try {
@@ -1115,6 +1145,9 @@ export const MetadataEditor = ({
                             beforeJoin.current = undefined;
                             // Le choix d'une série existante est effacé.
                             setPickerKey((key) => key + 1);
+                            settingsBeforeJoin.current = undefined;
+                            setJoinedSeries(undefined);
+                            joinCount.current++;
                             setStatus(savedStatus);
                             setModeValue(savedMode);
                             setFormatValue(savedFormat);
@@ -1148,7 +1181,11 @@ export const MetadataEditor = ({
                         disabled={!!publishReason || busy === 'save'}
                         title={publishReason}
                         loading={busy === 'publish'}
-                        onClick={() => void publish()}
+                        onClick={() =>
+                            replacedToMove.length > 0
+                                ? setConfirmReplace(true)
+                                : void publish()
+                        }
                     >
                         {mode === 'drafts'
                             ? 'Publier'
@@ -1223,22 +1260,35 @@ export const MetadataEditor = ({
                                             href={sourceUrl(link)}
                                             target="_blank"
                                             size="xs"
+                                            title={
+                                                joinedSeries &&
+                                                !ofJoinedSeries(link)
+                                                    ? 'Ajoutée aux fiches de la série à la publication'
+                                                    : undefined
+                                            }
                                         >
                                             {SOURCE_LABELS[link.site]}
+                                            {joinedSeries &&
+                                                !ofJoinedSeries(link) &&
+                                                ' (ajoutée)'}
                                         </Anchor>
-                                        <CloseButton
-                                            size="xs"
-                                            aria-label={`Oublier la fiche ${SOURCE_LABELS[link.site]}`}
-                                            onClick={() =>
-                                                setSourcesValue((current) =>
-                                                    current.filter(
-                                                        (l) =>
-                                                            l.site !==
-                                                            link.site,
-                                                    ),
-                                                )
-                                            }
-                                        />
+                                        {/* Fiche de la série rejointe : la
+                                            publication ne la retire pas. */}
+                                        {!ofJoinedSeries(link) && (
+                                            <CloseButton
+                                                size="xs"
+                                                aria-label={`Oublier la fiche ${SOURCE_LABELS[link.site]}`}
+                                                onClick={() =>
+                                                    setSourcesValue((current) =>
+                                                        current.filter(
+                                                            (l) =>
+                                                                l.site !==
+                                                                link.site,
+                                                        ),
+                                                    )
+                                                }
+                                            />
+                                        )}
                                     </Group>
                                 ))}
                             </Group>
@@ -1274,11 +1324,6 @@ export const MetadataEditor = ({
                                 // Titres et années des tomes d'après les fiches
                                 // de la série (et celles du téléchargement) ;
                                 // ignorés si un autre choix est fait entre-temps.
-                                const join = ++joinCount.current;
-                                void fillVolumes(
-                                    mergeSources(savedSources, joined.sources),
-                                    () => joinCount.current === join,
-                                );
                                 // Format, âge, statut et mode de la série :
                                 // repris (le format est obligatoire).
                                 settingsBeforeJoin.current ??= {
@@ -1287,8 +1332,26 @@ export const MetadataEditor = ({
                                     status,
                                     mode: modeValue,
                                     period: periodValue,
+                                    sources: sourcesValue,
                                 };
                                 const before = settingsBeforeJoin.current;
+                                // Fiches : celles de la série, plus celles du
+                                // brouillon pour les autres sites (ajoutées à
+                                // la série à la publication).
+                                const sheets = mergeSources(
+                                    before.sources,
+                                    joined.sources,
+                                );
+                                setJoinedSeries({
+                                    sources: joined.sources,
+                                    files: joined.files,
+                                });
+                                if (classification) setSourcesValue(sheets);
+                                const join = ++joinCount.current;
+                                void fillVolumes(
+                                    sheets,
+                                    () => joinCount.current === join,
+                                );
                                 if (classification) {
                                     // Sa parution, sinon celle saisie.
                                     setPeriodValue(
@@ -1332,8 +1395,10 @@ export const MetadataEditor = ({
                                     setStatus(before.status);
                                     setModeValue(before.mode);
                                     setPeriodValue(before.period);
+                                    setSourcesValue(before.sources);
                                 }
                                 settingsBeforeJoin.current = undefined;
+                                setJoinedSeries(undefined);
                             }}
                         />
                     )}
@@ -1731,11 +1796,19 @@ export const MetadataEditor = ({
                                                 c={
                                                     duplicated(volume.path)
                                                         ? 'red'
-                                                        : target
-                                                          ? 'dimmed'
-                                                          : 'orange'
+                                                        : !target ||
+                                                            replaced.has(
+                                                                volume.path,
+                                                            )
+                                                          ? 'orange'
+                                                          : 'dimmed'
                                                 }
                                                 truncate="end"
+                                                title={
+                                                    replaced.has(volume.path)
+                                                        ? `Remplacera le tome publié « ${replaced.get(volume.path)} »`
+                                                        : undefined
+                                                }
                                                 style={{
                                                     flex: '0 1 auto',
                                                     minWidth: 0,
@@ -1746,7 +1819,7 @@ export const MetadataEditor = ({
                                                     : target
                                                       ? target === volume.path
                                                           ? 'À sa place'
-                                                          : `→ ${targetLabel(target)}`
+                                                          : `→ ${targetLabel(target)}${replaced.has(volume.path) ? ' · remplace le tome publié' : ''}`
                                                       : 'Série et numéro requis'}
                                             </Text>
                                         )}
@@ -1928,6 +2001,41 @@ export const MetadataEditor = ({
                     onClose={() => setPreview(undefined)}
                 />
             )}
+
+            <Modal
+                opened={confirmReplace}
+                onClose={() => setConfirmReplace(false)}
+                title="Remplacer des tomes publiés ?"
+            >
+                <Stack>
+                    <Text size="sm">
+                        {replacedToMove.length > 1
+                            ? `Ces ${replacedToMove.length} tomes publiés seront remplacés par les brouillons (fichiers supprimés) :`
+                            : 'Ce tome publié sera remplacé par le brouillon (fichier supprimé) :'}
+                    </Text>
+                    <Stack gap={4}>
+                        {replacedToMove.map((d) => (
+                            <Text key={d.volume.path} size="sm" fw={500}>
+                                {replaced.get(d.volume.path)}
+                            </Text>
+                        ))}
+                    </Stack>
+                    <Text size="sm" c="dimmed">
+                        Les lectures en cours de ces tomes sont gardées.
+                    </Text>
+                    <Group justify="flex-end">
+                        <Button
+                            variant="default"
+                            onClick={() => setConfirmReplace(false)}
+                        >
+                            Annuler
+                        </Button>
+                        <Button color="orange" onClick={() => void publish()}>
+                            Remplacer et publier
+                        </Button>
+                    </Group>
+                </Stack>
+            </Modal>
 
             <CompressionModal
                 opened={compressionOpened}
