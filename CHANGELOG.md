@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0](https://github.com/belugabox/bento/compare/v1.2.0...v1.3.0) (2026-12-09)
+
+
+### Nouveautés
+
+* **drafts:** flag replaced volumes and name drafts of published series ([c6b2d2a](https://github.com/belugabox/bento/commit/c6b2d2a5539123639136e011eb3f65936be1affa))
+
+
+### Corrections
+
+* **editor:** fill numbers and titles of volumes joining a published series ([0b8bf37](https://github.com/belugabox/bento/commit/0b8bf37ec3559be95f1597190005eadaa0c96d9a))
+
 ## [1.2.0](https://github.com/belugabox/bento/compare/v1.1.0...v1.2.0) (2026-12-08)
 
 
