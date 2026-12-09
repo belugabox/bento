@@ -442,6 +442,9 @@ export const MetadataEditor = ({
         mode: string;
         period: string;
     }>(undefined);
+    // Choix de série successifs : les tomes ne sont remplis que d'après les
+    // fiches du dernier.
+    const joinCount = useRef(0);
     const [pickerKey, setPickerKey] = useState(0);
     // Brouillons au nom d'une série publiée : choisie d'elle-même, une seule
     // fois (pas après « Annuler » ni un choix effacé).
@@ -728,7 +731,9 @@ export const MetadataEditor = ({
                 : filled;
         });
         if (seriesStatus && values.Status) setStatus(values.Status);
-        if (alsoVolumes) void fillVolumes(found);
+        if (alsoVolumes) {
+            void fillVolumes(found.map((f) => ({ site: f.source, id: f.id })));
+        }
         if (!classification) return;
         if (values.Format) setFormatValue(values.Format);
         if (values.Age) chooseAge(values.Age);
@@ -744,21 +749,28 @@ export const MetadataEditor = ({
     /**
      * Titre et année de chaque tome, d'après les tomes des fiches
      * (Bedetheque : titres et années ; Wikipédia : années en France) ;
-     * seuls les champs vides sont remplis.
+     * seuls les champs vides sont remplis. `stillWanted` : faux si la
+     * réponse arrive trop tard (une autre série choisie entre-temps).
      */
-    const fillVolumes = async (found: FoundSeries[]) => {
-        const listed = found.filter(
-            (f) => f.source === 'bedetheque' || f.source === 'wikipedia',
+    const fillVolumes = async (
+        links: SourceLink[],
+        stillWanted: () => boolean = () => true,
+    ) => {
+        const listed = links.filter(
+            (link) =>
+                (link.site === 'bedetheque' || link.site === 'wikipedia') &&
+                !disabledSources.includes(link.site),
         );
         if (listed.length === 0) return;
         try {
             const lists = await Promise.all(
-                listed.map((f) =>
-                    f.source === 'bedetheque'
-                        ? fetchBedethequeVolumes(f.id)
-                        : fetchWikipediaVolumes(Number(f.id)),
+                listed.map((link) =>
+                    link.site === 'bedetheque'
+                        ? fetchBedethequeVolumes(link.id)
+                        : fetchWikipediaVolumes(Number(link.id)),
                 ),
             );
+            if (!stillWanted()) return;
             // Champs remplis, comptés sur l'état affiché (le message) ;
             // appliqués à l'état à jour.
             const { filled } = fillFromSheetVolumes(
@@ -776,6 +788,7 @@ export const MetadataEditor = ({
                     : 'Tomes : rien à remplir d’après les fiches.',
             });
         } catch (e) {
+            if (!stillWanted()) return;
             notifications.show({
                 color: 'red',
                 message: `Tomes non remplis : ${(e as Error).message}`,
@@ -1243,15 +1256,29 @@ export const MetadataEditor = ({
                                 // Toujours depuis l'état d'avant le premier
                                 // choix : une autre série ne garde rien de la
                                 // précédente.
+                                // Numéros lus dans les noms de fichiers (champs
+                                // vides seulement), sans attendre « Remplir ».
                                 setEdits((current) => {
                                     beforeJoin.current ??= current;
-                                    return joinSeries(
-                                        beforeJoin.current,
-                                        name,
-                                        source,
-                                        first,
+                                    return fillFromFileNames(
+                                        joinSeries(
+                                            beforeJoin.current,
+                                            name,
+                                            source,
+                                            first,
+                                        ),
+                                        readable,
+                                        false,
                                     );
                                 });
+                                // Titres et années des tomes d'après les fiches
+                                // de la série (et celles du téléchargement) ;
+                                // ignorés si un autre choix est fait entre-temps.
+                                const join = ++joinCount.current;
+                                void fillVolumes(
+                                    mergeSources(savedSources, joined.sources),
+                                    () => joinCount.current === join,
+                                );
                                 // Format, âge, statut et mode de la série :
                                 // repris (le format est obligatoire).
                                 settingsBeforeJoin.current ??= {
@@ -1293,6 +1320,7 @@ export const MetadataEditor = ({
                                 }
                             }}
                             onLeave={() => {
+                                joinCount.current++;
                                 if (beforeJoin.current) {
                                     setEdits(beforeJoin.current);
                                 }

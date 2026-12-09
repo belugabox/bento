@@ -1373,6 +1373,113 @@ describe('MetadataEditor', () => {
         ).toBe('Gantz');
     });
 
+    /** Série publiée « Gantz » (id 5) avec sa fiche Bedetheque. */
+    const gantzWithSheet = (volumesAnswer: () => Promise<unknown>) =>
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+            const url = String(input);
+            const body = url.startsWith('/api/series?')
+                ? [{ id: 5, name: 'Gantz' }]
+                : url.startsWith('/api/series/5')
+                  ? {
+                        name: 'Gantz',
+                        formatId: 1,
+                        age: 16,
+                        status: 'completed',
+                        readingMode: null,
+                        startYear: 2000,
+                        endYear: 2013,
+                        sources: [{ site: 'bedetheque', id: '25654' }],
+                        volumes: [
+                            {
+                                number: '1',
+                                title: null,
+                                admin: { comicInfo: { Series: 'Gantz' } },
+                            },
+                        ],
+                    }
+                  : url.includes('/metadata/bedetheque/volumes')
+                    ? await volumesAnswer()
+                    : { updated: [], failures: [] };
+            return new Response(JSON.stringify(body), {
+                headers: { 'Content-Type': 'application/json' },
+            });
+        });
+    const GANTZ_ALBUMS = [
+        { kind: 'volume', number: 3, title: 'Le retour', year: 2003 },
+    ];
+    const newVolume = (): EditorVolume[] => [
+        {
+            path: '_draft/Gantz/Gantz T03.cbz',
+            name: 'Gantz T03.cbz',
+            comicInfo: {},
+            cover: null,
+        },
+    ];
+    const fieldValue = (label: string) =>
+        (screen.getByLabelText(label) as HTMLInputElement).value;
+
+    it('fills numbers and titles of new volumes from the joined series sheets, without « Remplir »', async () => {
+        gantzWithSheet(async () => GANTZ_ALBUMS);
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={newVolume()}
+                    classification={{
+                        formatId: null,
+                        age: null,
+                        save: vi.fn(),
+                    }}
+                    existingSeriesId={5}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+
+        await vi.waitFor(() =>
+            expect(fieldValue('Titre de Gantz T03.cbz')).toBe('Le retour'),
+        );
+        expect(fieldValue('Numéro de Gantz T03.cbz')).toBe('3');
+        expect(fieldValue('Année de Gantz T03.cbz')).toBe('2003');
+    });
+
+    it('ignores the sheets of a series left before they arrive', async () => {
+        let answer: (value: unknown) => void = () => {};
+        gantzWithSheet(() => new Promise((resolve) => (answer = resolve)));
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={newVolume()}
+                    classification={{
+                        formatId: null,
+                        age: null,
+                        save: vi.fn(),
+                    }}
+                    existingSeriesId={5}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        await vi.waitFor(() =>
+            expect(fieldValue('Numéro de Gantz T03.cbz')).toBe('3'),
+        );
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'Ne pas ajouter à cette série',
+            }),
+        );
+        await vi.waitFor(() =>
+            expect(fieldValue('Numéro de Gantz T03.cbz')).toBe(''),
+        );
+        await act(async () => answer(GANTZ_ALBUMS));
+        expect(fieldValue('Titre de Gantz T03.cbz')).toBe('');
+    });
+
     it('takes the format and age of the published series it joins', async () => {
         vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
             const url = String(input);
