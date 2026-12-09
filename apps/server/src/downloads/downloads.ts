@@ -98,6 +98,29 @@ export type SeedboxTorrent = {
 /** Série masquée dans les dernières sorties. */
 export type HiddenSeries = { key: string; name: string };
 
+/** Torrents d'une série sur les indexeurs (« Découvrir »). */
+export type Availability = {
+    count: number;
+    /** Le plus de seeders d'un torrent. */
+    seeders: number;
+    /** Au moins un torrent en français. */
+    french: boolean;
+    /** Au moins un torrent de la série complète. */
+    complete: boolean;
+    /** Plus grand numéro de tome lu dans un nom (null : aucun). */
+    maxVolume: number | null;
+};
+
+/**
+ * Nom d'une série de Manga-news à chercher et à comparer aux torrents :
+ * sans article (« Attaque des Titans (l') », souvent sans « L' » dans les
+ * torrents) ni saison (« Tower of God - Saison 1 »).
+ */
+export const bareSeriesKey = (name: string) =>
+    seriesNameKey(name)
+        .replace(/^(?:le|la|les|l|the|a|an) /, '')
+        .replace(/ (?:saison|season|partie|part) \d+$/, '');
+
 const range = (from: number, to: number) =>
     to - from > MAX_RANGE
         ? []
@@ -538,6 +561,36 @@ export class Downloads {
                     (!!release.infoHash && sentHashes.has(release.infoHash)),
             };
         });
+    };
+
+    /**
+     * La série est-elle sur les indexeurs ? Une recherche de son nom (dans
+     * les catégories des options par défaut), et seulement les torrents de
+     * la même série (son nom, ou une édition : « Gantz Perfect »).
+     */
+    availability = async (name: string): Promise<Availability> => {
+        const key = bareSeriesKey(name);
+        const releases = await this.searchIndexers(
+            key,
+            this.findOptions().categories,
+        );
+        const matching = mergeDuplicates(releases).flatMap(({ release }) => {
+            const info = parseRelease(release.title);
+            const found = info.series ? bareSeriesKey(info.series) : '';
+            return key && (found === key || found.startsWith(`${key} `))
+                ? [{ release, info }]
+                : [];
+        });
+        const volumes = matching.flatMap(({ info }) =>
+            info.volumes && !info.kind ? [info.volumes.to] : [],
+        );
+        return {
+            count: matching.length,
+            seeders: Math.max(0, ...matching.map((m) => m.release.seeders)),
+            french: matching.some(({ info }) => info.french),
+            complete: matching.some(({ info }) => info.complete),
+            maxVolume: volumes.length > 0 ? Math.max(...volumes) : null,
+        };
     };
 
     private downloadDir = async () =>

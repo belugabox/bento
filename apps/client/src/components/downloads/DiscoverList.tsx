@@ -1,0 +1,290 @@
+import {
+    ActionIcon,
+    Alert,
+    Anchor,
+    Badge,
+    Button,
+    Group,
+    Loader,
+    Paper,
+    Stack,
+    Switch,
+    Text,
+    Title,
+    Tooltip,
+} from '@mantine/core';
+import { IconEyeOff, IconSearch } from '@tabler/icons-react';
+import { Fragment, useEffect, useState } from 'react';
+
+import { sourceUrl } from '@server/types';
+
+import { formatNumber } from '@/components/format';
+import {
+    type DiscoverSection,
+    type DiscoverSeries,
+    fetchDiscover,
+} from '@/services/api';
+import { useQuery } from '@/services/useQuery';
+
+import { Cover } from './Cover';
+
+/** Relecture tant que des séries restent à chercher (une par minute). */
+export const DISCOVER_POLL_MS = 60_000;
+/** Relecture rapprochée pendant la lecture des listes. */
+const REFRESH_POLL_MS = 5_000;
+
+const KINDS: { kind: DiscoverSection['kind']; title: string }[] = [
+    { kind: 'popular', title: 'Populaires' },
+    { kind: 'must-read', title: 'Incontournables' },
+    { kind: 'theme', title: 'Les mieux notés des thèmes de la famille' },
+];
+
+const plural = (count: number, word: string) =>
+    `${formatNumber(count)} ${word}${count > 1 ? 's' : ''}`;
+
+const checkedLabel = (count: number) => {
+    const s = count > 1 ? 's' : '';
+    return `${formatNumber(count)} série${s} vérifiée${s}`;
+};
+
+const capitalized = (text: string) =>
+    text.charAt(0).toLocaleUpperCase('fr-FR') + text.slice(1);
+
+/** Ce que la liste de Manga-news dit de la série. */
+const detailsOf = (series: DiscoverSeries) =>
+    [
+        series.volumeCount !== undefined && plural(series.volumeCount, 'tome'),
+        series.rating !== undefined &&
+            `${series.rating.toLocaleString('fr-FR')}/20`,
+        series.year,
+        series.publisher,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+
+const isAvailable = (series: DiscoverSeries) =>
+    !!series.availability && series.availability.count > 0;
+
+/** Ce que les indexeurs en ont. */
+const Availability = ({ series }: { series: DiscoverSeries }) => {
+    const found = series.availability;
+    if (!found) {
+        return (
+            <Badge size="sm" color="gray" variant="light">
+                À vérifier
+            </Badge>
+        );
+    }
+    if (found.count === 0) {
+        return (
+            <Badge size="sm" color="red" variant="light">
+                Introuvable
+            </Badge>
+        );
+    }
+    return (
+        <Group gap={6} wrap="wrap">
+            <Badge size="sm" color="teal" variant="light">
+                {plural(found.count, 'torrent')}
+            </Badge>
+            <Text size="xs" c="dimmed">
+                {[
+                    found.french && 'VF',
+                    found.complete && 'complet',
+                    found.maxVolume !== null && `jusqu'au T${found.maxVolume}`,
+                    plural(found.seeders, 'seeder'),
+                ]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </Text>
+        </Group>
+    );
+};
+
+const SeriesItem = ({
+    series,
+    onSearch,
+    onHide,
+}: {
+    series: DiscoverSeries;
+    onSearch: (name: string) => void;
+    onHide: (series: DiscoverSeries) => void;
+}) => (
+    <Paper withBorder p="sm">
+        <Group gap="sm" wrap="nowrap" align="flex-start">
+            <Cover src={series.coverUrl} alt={series.title} />
+            <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
+                <Anchor
+                    href={sourceUrl({ site: 'manga-news', id: series.id })}
+                    target="_blank"
+                    rel="noreferrer"
+                    fw={600}
+                    c="inherit"
+                    style={{ overflowWrap: 'anywhere' }}
+                >
+                    {series.title}
+                </Anchor>
+                {detailsOf(series) && (
+                    <Text size="xs" c="dimmed">
+                        {detailsOf(series)}
+                    </Text>
+                )}
+                <Availability series={series} />
+            </Stack>
+            <Group gap={4} wrap="nowrap">
+                <Tooltip label="Masquer">
+                    <ActionIcon
+                        variant="subtle"
+                        color="gray"
+                        onClick={() => onHide(series)}
+                        aria-label={`Masquer ${series.title}`}
+                    >
+                        <IconEyeOff size={16} />
+                    </ActionIcon>
+                </Tooltip>
+                <Button
+                    size="xs"
+                    variant="light"
+                    leftSection={<IconSearch size={14} />}
+                    onClick={() => onSearch(series.title)}
+                    aria-label={`Chercher ${series.title}`}
+                >
+                    Chercher
+                </Button>
+            </Group>
+        </Group>
+    </Paper>
+);
+
+/**
+ * « Découvrir » : séries populaires, incontournables et mieux notées des
+ * thèmes que la famille lit le plus (Manga-news), que Bento n'a pas, avec
+ * ce que les indexeurs en ont (cherchées une par minute).
+ */
+export const DiscoverList = ({
+    hiddenKeys,
+    onSearch,
+    onHide,
+}: {
+    /** Séries masquées depuis l'ouverture (retirées sans attendre). */
+    hiddenKeys: Set<string>;
+    onSearch: (name: string) => void;
+    onHide: (series: DiscoverSeries) => void;
+}) => {
+    const view = useQuery(fetchDiscover, []);
+    const [availableOnly, setAvailableOnly] = useState(false);
+    const data = view.data;
+    const busy = !!data && (data.refreshing || data.fetchedAt === null);
+    const waiting = !!data && data.checks.remaining > 0;
+    const { reload } = view;
+
+    useEffect(() => {
+        if (!busy && !waiting) return;
+        const timer = setInterval(
+            reload,
+            busy ? REFRESH_POLL_MS : DISCOVER_POLL_MS,
+        );
+        return () => clearInterval(timer);
+    }, [busy, waiting, reload]);
+
+    if (view.error) {
+        return (
+            <Alert color="red" variant="light">
+                {view.error.message}
+            </Alert>
+        );
+    }
+    if (!data) return null;
+    if (data.fetchedAt === null) {
+        return data.error ? (
+            <Alert color="red" variant="light">
+                Listes de Manga-news illisibles : {data.error}
+            </Alert>
+        ) : (
+            <Group gap="xs">
+                <Loader size="sm" />
+                <Text size="sm">Lecture des listes de Manga-news…</Text>
+            </Group>
+        );
+    }
+
+    const shown = (section: DiscoverSection) =>
+        section.series.filter(
+            (series) =>
+                !hiddenKeys.has(series.key) &&
+                (!availableOnly || isAvailable(series)),
+        );
+    const { done, remaining, pausedUntil } = data.checks;
+
+    return (
+        <Stack gap="lg">
+            <Stack gap={6}>
+                <Text size="sm" c="dimmed">
+                    Séries de Manga-news que Bento n'a pas, cherchées sur les
+                    indexeurs une par minute. {checkedLabel(done)}
+                    {remaining > 0
+                        ? `, ${formatNumber(remaining)} à vérifier.`
+                        : '.'}
+                </Text>
+                {pausedUntil !== null && (
+                    <Text size="sm" c="orange">
+                        Prowlarr ne répond pas : reprise à{' '}
+                        {new Date(pausedUntil).toLocaleTimeString('fr-FR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                        })}
+                        .
+                    </Text>
+                )}
+                {data.error && (
+                    <Text size="sm" c="orange">
+                        Listes non relues ({data.error}) : celles du{' '}
+                        {new Date(data.fetchedAt).toLocaleDateString('fr-FR')}.
+                    </Text>
+                )}
+                <Switch
+                    label="Disponibles seulement"
+                    checked={availableOnly}
+                    onChange={(event) =>
+                        setAvailableOnly(event.currentTarget.checked)
+                    }
+                />
+            </Stack>
+            {KINDS.map(({ kind, title }) => {
+                const sections = data.sections.filter(
+                    (section) =>
+                        section.kind === kind && shown(section).length > 0,
+                );
+                if (sections.length === 0) return null;
+                return (
+                    <Stack key={kind} gap="sm">
+                        <Title order={3}>{title}</Title>
+                        {sections.map((section) => (
+                            <Fragment key={section.title}>
+                                <Group gap="xs" mt="xs">
+                                    <Text fw={600}>
+                                        {capitalized(section.title)}
+                                    </Text>
+                                    {section.inBento > 0 && (
+                                        <Text size="xs" c="dimmed">
+                                            {plural(section.inBento, 'série')}{' '}
+                                            déjà dans Bento
+                                        </Text>
+                                    )}
+                                </Group>
+                                {shown(section).map((series) => (
+                                    <SeriesItem
+                                        key={series.id}
+                                        series={series}
+                                        onSearch={onSearch}
+                                        onHide={onHide}
+                                    />
+                                ))}
+                            </Fragment>
+                        ))}
+                    </Stack>
+                );
+            })}
+        </Stack>
+    );
+};

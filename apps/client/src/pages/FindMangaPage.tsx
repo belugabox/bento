@@ -21,6 +21,7 @@ import {
     IconAdjustments,
     IconArrowDown,
     IconArrowUp,
+    IconCompass,
     IconDownload,
     IconEyeOff,
     IconFileSearch,
@@ -39,6 +40,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
 import { CompletionPanel } from '@/components/downloads/CompletionPanel';
 import { Cover } from '@/components/downloads/Cover';
+import { DiscoverList } from '@/components/downloads/DiscoverList';
 import { FilesModal } from '@/components/downloads/FilesModal';
 import { SearchOptionsModal } from '@/components/downloads/SearchOptionsModal';
 import { SeedboxPanel } from '@/components/downloads/SeedboxPanel';
@@ -864,7 +866,9 @@ export const FindMangaPage = () => {
     const [params, setParams] = useSearchParams();
     const tabParam = params.get('tab');
     const tab =
-        tabParam === 'sent' || tabParam === 'missing' ? tabParam : 'search';
+        tabParam === 'sent' || tabParam === 'missing' || tabParam === 'discover'
+            ? tabParam
+            : 'search';
     // Série à compléter : ses torrents qui comblent, la meilleure
     // combinaison.
     const completeParam = Number(params.get('complete'));
@@ -1060,7 +1064,9 @@ export const FindMangaPage = () => {
                 onChange={(value) =>
                     update({
                         tab:
-                            value === 'sent' || value === 'missing'
+                            value === 'sent' ||
+                            value === 'missing' ||
+                            value === 'discover'
                                 ? value
                                 : null,
                     })
@@ -1073,6 +1079,12 @@ export const FindMangaPage = () => {
                         leftSection={<IconSearch size={16} />}
                     >
                         Recherche
+                    </Tabs.Tab>
+                    <Tabs.Tab
+                        value="discover"
+                        leftSection={<IconCompass size={16} />}
+                    >
+                        Découvrir
                     </Tabs.Tab>
                     <Tabs.Tab
                         value="missing"
@@ -1224,6 +1236,29 @@ export const FindMangaPage = () => {
                             )
                         )}
                     </Stack>
+                </Tabs.Panel>
+                <Tabs.Panel value="discover">
+                    <DiscoverList
+                        hiddenKeys={new Set(hiddenList.map((item) => item.key))}
+                        onSearch={(name) => {
+                            update(
+                                {
+                                    tab: null,
+                                    q: searchText(name),
+                                    tome: null,
+                                    complete: null,
+                                },
+                                true,
+                            );
+                            window.scrollTo({ top: 0 });
+                        }}
+                        onHide={(series) =>
+                            void saveHidden([
+                                ...hiddenList,
+                                { key: series.key, name: series.title },
+                            ])
+                        }
+                    />
                 </Tabs.Panel>
                 <Tabs.Panel value="missing">
                     <ToCompleteList

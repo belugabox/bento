@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import { type AuthEnv, requireAdmin } from './auth/routes';
+import type { Discovery } from './downloads/discover';
 import type { Downloads } from './downloads/downloads';
 import { METADATA_SOURCES, isSourceId } from './metadata/sourceLink';
 import { badRequest } from './tools/errors';
@@ -57,7 +58,10 @@ const findOptionsSchema = z.object({
     preferDigital: z.boolean().default(false),
 });
 
-export const createDownloadsRoutes = (downloads?: Downloads) => {
+export const createDownloadsRoutes = (
+    downloads?: Downloads,
+    discovery?: Discovery,
+) => {
     const service = () => {
         if (!downloads) throw badRequest(NOT_CONFIGURED);
         return downloads;
@@ -111,6 +115,13 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
             .get('/missing', requireAdmin, (c) =>
                 c.json(service().toComplete()),
             )
+            // « Découvrir » : listes de Manga-news et ce qu'en ont les
+            // indexeurs.
+            .get('/discover', requireAdmin, (c) => {
+                service();
+                if (!discovery) throw badRequest(NOT_CONFIGURED);
+                return c.json(discovery.view());
+            })
             .put(
                 '/hidden',
                 requireAdmin,

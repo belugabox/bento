@@ -432,6 +432,14 @@ export const fetchSeriesToComplete = () => json(api.downloads.missing.$get());
 export type SeriesToComplete = Awaited<
     ReturnType<typeof fetchSeriesToComplete>
 >[number];
+/**
+ * « Découvrir » : séries des listes de Manga-news que Bento n'a pas, et ce
+ * que les indexeurs en ont.
+ */
+export const fetchDiscover = () => json(api.downloads.discover.$get());
+export type DiscoverView = Awaited<ReturnType<typeof fetchDiscover>>;
+export type DiscoverSection = DiscoverView['sections'][number];
+export type DiscoverSeries = DiscoverSection['series'][number];
 /** Dernières recherches avec du texte, la plus récente d'abord. */
 export const fetchRecentSearches = () => json(api.downloads.recent.$get());
 /** Séries masquées dans les dernières sorties. */

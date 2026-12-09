@@ -1050,3 +1050,109 @@ describe('FindMangaPage', () => {
         );
     });
 });
+
+describe('Discover tab', () => {
+    const entry = (title: string, more: Record<string, unknown> = {}) => ({
+        id: title.replace(/ /g, '-'),
+        title,
+        key: title.toLowerCase(),
+        availability: null,
+        ...more,
+    });
+    const VIEW = {
+        fetchedAt: 1,
+        refreshing: false,
+        error: null,
+        checks: { done: 2, remaining: 1, pausedUntil: null },
+        sections: [
+            {
+                kind: 'popular',
+                title: 'Seinen',
+                inBento: 3,
+                series: [
+                    entry('Akira', {
+                        volumeCount: 6,
+                        availability: {
+                            count: 4,
+                            seeders: 25,
+                            french: true,
+                            complete: true,
+                            maxVolume: 6,
+                            checkedAt: 1,
+                        },
+                    }),
+                    entry('Ajin', {
+                        availability: {
+                            count: 0,
+                            seeders: 0,
+                            french: false,
+                            complete: false,
+                            maxVolume: null,
+                            checkedAt: 1,
+                        },
+                    }),
+                ],
+            },
+            {
+                kind: 'theme',
+                title: 'survivre',
+                inBento: 0,
+                series: [entry('Graineliers', { rating: 16.5, year: 2014 })],
+            },
+        ],
+    };
+
+    it('shows the lists with what the indexers have, and searches a series', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'GET /downloads/search': [],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        expect(await screen.findByText('Akira')).toBeTruthy();
+        expect(
+            screen.getByText(
+                "Séries de Manga-news que Bento n'a pas, cherchées sur les indexeurs une par minute. 2 séries vérifiées, 1 à vérifier.",
+            ),
+        ).toBeTruthy();
+        expect(screen.getByText('3 séries déjà dans Bento')).toBeTruthy();
+        expect(screen.getByText('4 torrents')).toBeTruthy();
+        expect(
+            screen.getByText("VF · complet · jusqu'au T6 · 25 seeders"),
+        ).toBeTruthy();
+        expect(screen.getByText('Introuvable')).toBeTruthy();
+        expect(screen.getByText('À vérifier')).toBeTruthy();
+        expect(screen.getByText('16,5/20 · 2014')).toBeTruthy();
+        expect(screen.getByText('Survivre')).toBeTruthy();
+
+        // Disponibles seulement.
+        fireEvent.click(screen.getByLabelText('Disponibles seulement'));
+        expect(screen.queryByText('Ajin')).toBeNull();
+        expect(screen.queryByText('Graineliers')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Chercher Akira' }));
+        await vi.waitFor(() =>
+            expect(
+                requests.find(([, url]) =>
+                    url.includes('/downloads/search'),
+                )?.[1],
+            ).toMatch(/q=Akira/),
+        );
+    });
+
+    it('hides a series', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'PUT /downloads/hidden': [{ key: 'akira', name: 'Akira' }],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Masquer Akira' }),
+        );
+        await vi.waitFor(() => expect(screen.queryByText('Akira')).toBeNull());
+        expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+            series: [{ key: 'akira', name: 'Akira' }],
+        });
+    });
+});

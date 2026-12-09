@@ -10,6 +10,7 @@ import { PageReader } from './archive/archive';
 import { recoveryLink } from './auth/links';
 import { loadConfig } from './config';
 import { openDatabase } from './db';
+import { Discovery } from './downloads/discover';
 import { Downloads } from './downloads/downloads';
 import { Prowlarr } from './downloads/prowlarr';
 import { Transmission } from './downloads/transmission';
@@ -141,6 +142,12 @@ const downloads =
         : undefined;
 // Arrivée des brouillons dans `_draft` (rien sans les fichiers).
 if (downloads && !offline) downloads.start();
+// « Découvrir » : listes de Manga-news relues chaque jour, séries cherchées
+// sur les indexeurs une par minute (rien depuis une copie de la prod).
+const discovery = downloads
+    ? new Discovery(database.db, mangaNews, downloads, logger)
+    : undefined;
+if (discovery && !offline) discovery.start();
 
 /** Scanne les bibliothèques l'une après l'autre. */
 const scanAll = async (libraryIds: number[]) => {
@@ -167,6 +174,7 @@ const app = new Hono()
             compression,
             maintenance,
             downloads,
+            discovery,
             covers: new SeriesCovers(database.db, pages, config.COVERS_PATH),
             settings,
             wikipedia: new Wikipedia(),

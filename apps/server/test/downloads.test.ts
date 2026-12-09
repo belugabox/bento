@@ -523,6 +523,48 @@ describe('send and follow', () => {
     });
 });
 
+describe('availability', () => {
+    it('sums up the torrents of the series only, its editions included', async () => {
+        const { downloads } = service([
+            release('g1', 'Akira T01-T06 FRENCH CBZ', { seeders: 12 }),
+            release('g2', 'Akira Perfect Edition T03 VOSTFR', { seeders: 40 }),
+            release('g3', 'Akiragoshi T01 FRENCH', { seeders: 99 }),
+            release('g4', 'Ajin T01 FRENCH', { seeders: 80 }),
+            release('g5', "L'Akira Integrale FRENCH", { seeders: 2 }),
+        ]);
+        prowlarrQueries = [];
+        expect(await downloads.availability('Akira')).toEqual({
+            count: 3,
+            seeders: 40,
+            french: true,
+            complete: true,
+            maxVolume: 6,
+        });
+        // Nom sans accents, ponctuation, article ni saison ; une recherche
+        // par catégorie des options par défaut.
+        await downloads.availability('Mémoire filante !');
+        await downloads.availability("Attaque des Titans (l')");
+        await downloads.availability('Tower of God - Saison 1');
+        expect(prowlarrQueries).toEqual([
+            'akira',
+            'memoire filante',
+            'attaque des titans',
+            'tower of god',
+        ]);
+    });
+
+    it('finds nothing', async () => {
+        const { downloads } = service([release('g1', 'Gantz T01 FRENCH')]);
+        expect(await downloads.availability('Akira')).toEqual({
+            count: 0,
+            seeders: 0,
+            french: false,
+            complete: false,
+            maxVolume: null,
+        });
+    });
+});
+
 describe('routes', () => {
     const api = (downloads?: Downloads) =>
         createApi({

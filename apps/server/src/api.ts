@@ -26,6 +26,7 @@ import { isAvatarSeed } from './auth/rules';
 import { deleteUser, listUsers, updateAccount, updateUser } from './auth/users';
 import { READING_MODES } from './classification';
 import type { Db } from './db';
+import type { Discovery } from './downloads/discover';
 import type { Downloads } from './downloads/downloads';
 import { createDownloadsRoutes } from './downloadsRoutes';
 import { createInvitationRoutes } from './invitationRoutes';
@@ -145,6 +146,8 @@ export type ApiDeps = {
      * configurés (sinon la page n'existe pas).
      */
     downloads?: Downloads;
+    /** « Découvrir » de « Trouver des mangas » (avec `downloads`). */
+    discovery?: Discovery;
     /**
      * Mise à jour depuis l'interface : versions publiées (GitHub par
      * défaut), service de mise à jour et redémarrage s'ils sont possibles,
@@ -313,6 +316,7 @@ export const createApi = ({
         logger,
     }),
     downloads,
+    discovery,
     auth,
 }: ApiDeps) =>
     new Hono<AuthEnv>()
@@ -964,7 +968,7 @@ export const createApi = ({
         // Maintenance de nuit (module à part).
         .route('/maintenance', createMaintenanceRoutes(maintenance))
         // « Trouver des mangas » (module à part).
-        .route('/downloads', createDownloadsRoutes(downloads))
+        .route('/downloads', createDownloadsRoutes(downloads, discovery))
         .route('/', createSeriesFileRoutes(files))
         .route('/', createInvitationRoutes(db, settings))
         // Nombre de séries en attente (pastille de l'en-tête).
