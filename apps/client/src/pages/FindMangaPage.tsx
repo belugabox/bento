@@ -1277,7 +1277,7 @@ export const FindMangaPage = () => {
                     />
                 </Tabs.Panel>
                 <Tabs.Panel value="sent">
-                    <SeedboxPanel onCleaned={reload} />
+                    <SeedboxPanel />
                     <Box mt="md" />
                     <SentList
                         downloads={downloads ?? []}

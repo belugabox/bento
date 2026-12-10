@@ -452,13 +452,8 @@ export type HiddenSeries = Awaited<
 >[number];
 export const saveHiddenSeries = (series: HiddenSeries[]) =>
     json(api.downloads.hidden.$put({ json: { series } }));
-/** Place libre et torrents rapatriés de la seedbox (ménage). */
-export const fetchSeedbox = () => json(api.downloads.seedbox.$get());
-export type SeedboxTorrent = Awaited<
-    ReturnType<typeof fetchSeedbox>
->['torrents'][number];
-export const cleanSeedbox = (hashes: string[]) =>
-    json(api.downloads.seedbox.clean.$post({ json: { hashes } }));
+/** Place libre sur la seedbox (null : inconnue). */
+export const fetchSpace = () => json(api.downloads.space.$get());
 /** Options de recherche par défaut (catégories par indexeur, VF seule). */
 export const fetchFindOptions = () => json(api.downloads.options.$get());
 export type FindOptions = Awaited<ReturnType<typeof fetchFindOptions>>;

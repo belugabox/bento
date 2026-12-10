@@ -70,9 +70,8 @@ const mockServer = (given: Record<string, unknown>) => {
             given['GET /downloads/options'] ?? ORIGINAL_FIND_OPTIONS,
         'GET /downloads/hidden': given['GET /downloads/hidden'] ?? [],
         'GET /downloads/recent': given['GET /downloads/recent'] ?? [],
-        'GET /downloads/seedbox': given['GET /downloads/seedbox'] ?? {
+        'GET /downloads/space': given['GET /downloads/space'] ?? {
             free: null,
-            torrents: [],
         },
     };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -861,70 +860,16 @@ describe('FindMangaPage', () => {
         });
     });
 
-    it('cleans the seedbox of the torrents already brought back', async () => {
-        const now = Date.now();
-        const akira = {
-            hash: 'a'.repeat(40),
-            name: 'Akira',
-            size: GB,
-            ratio: 1.2,
-            doneAt: now - 1000,
-            state: 'published',
-        };
+    it('shows the free space of the seedbox, with no cleaning', async () => {
         mockServer({
-            'GET /downloads/seedbox': {
-                free: 10 * GB,
-                torrents: [
-                    akira,
-                    {
-                        hash: 'b'.repeat(40),
-                        name: 'Gantz',
-                        size: GB,
-                        ratio: 0.1,
-                        doneAt: now,
-                        state: 'draft',
-                    },
-                ],
-            },
-            'POST /downloads/seedbox/clean': { free: 11 * GB, torrents: [] },
+            'GET /downloads/space': { free: 10 * GB },
             'GET /downloads': { enabled: true, error: null, downloads: [] },
         });
         show('/find?tab=sent');
         expect(await screen.findByText('Seedbox : 10 Go libres')).toBeTruthy();
         expect(
-            screen.getByText('2 torrents déjà rapatriés (2 Go)'),
-        ).toBeTruthy();
-        fireEvent.click(
-            screen.getByRole('button', { name: 'Faire le ménage' }),
-        );
-        const dialog = await screen.findByRole('dialog', {
-            name: 'Ménage de la seedbox',
-        });
-        // Ratio atteint : coché ; l'autre non.
-        expect(
-            (
-                within(dialog).getByRole('checkbox', {
-                    name: /^Akira/,
-                }) as HTMLInputElement
-            ).checked,
-        ).toBe(true);
-        expect(
-            (
-                within(dialog).getByRole('checkbox', {
-                    name: /^Gantz/,
-                }) as HTMLInputElement
-            ).checked,
-        ).toBe(false);
-        fireEvent.click(
-            within(dialog).getByRole('button', { name: 'Supprimer 1 (1 Go)' }),
-        );
-        await vi.waitFor(() =>
-            expect(requests.find(([method]) => method === 'POST')?.[2]).toEqual(
-                {
-                    hashes: [akira.hash],
-                },
-            ),
-        );
+            screen.queryByRole('button', { name: 'Faire le ménage' }),
+        ).toBeNull();
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {

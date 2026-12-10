@@ -157,27 +157,6 @@ export const createDownloadsRoutes = (
                 ),
                 (c) => c.json(service().saveHidden(c.req.valid('json').series)),
             )
-            .get('/seedbox', requireAdmin, async (c) =>
-                c.json(await service().seedbox()),
-            )
-            .post(
-                '/seedbox/clean',
-                requireAdmin,
-                zValidator(
-                    'json',
-                    z.object({
-                        hashes: z
-                            .array(z.string().regex(/^[0-9a-f]{40}$/))
-                            .max(500),
-                    }),
-                ),
-                async (c) =>
-                    c.json(
-                        await service().cleanSeedbox(
-                            c.req.valid('json').hashes,
-                        ),
-                    ),
-            )
             .get('/options', requireAdmin, (c) =>
                 c.json(service().findOptions()),
             )

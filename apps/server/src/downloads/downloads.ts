@@ -1,4 +1,4 @@
-import { type SQL, and, asc, eq, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { stat } from 'node:fs/promises';
 
 import type { Db } from '../db';
@@ -82,19 +82,6 @@ const MAX_RANGE = 500;
 
 const gigabytes = (bytes: number) =>
     `${(bytes / 1024 ** 3).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`;
-// Ménage de la seedbox : torrents terminés et rapatriés.
-export type SeedboxTorrent = {
-    hash: string;
-    name: string;
-    size: number;
-    /** Envoi / réception (null : inconnu). */
-    ratio: number | null;
-    /** Fin du téléchargement (ms), null si inconnue. */
-    doneAt: number | null;
-    /** `draft` : brouillon encore à publier ; `published` : publié ou retiré. */
-    state: 'draft' | 'published';
-};
-
 /** Série masquée dans les dernières sorties. */
 export type HiddenSeries = { key: string; name: string };
 
@@ -680,60 +667,6 @@ export class Downloads {
         return unique;
     };
 
-    /**
-     * Torrents de Bento terminés et rapatriés, que l'on peut supprimer de
-     * la seedbox : brouillon arrivé (encore à publier), ou plus suivi
-     * (publié, ou retiré de la liste). Jamais un torrent en cours.
-     */
-    seedbox = async () => {
-        const [space, torrents] = await Promise.all([
-            this.space(),
-            this.transmission.labelled(BENTO_LABEL),
-        ]);
-        const rows = new Map(
-            this.db
-                .select({
-                    hash: downloads.hash,
-                    arrivedAt: downloads.arrivedAt,
-                })
-                .from(downloads)
-                .all()
-                .map((row) => [row.hash, row]),
-        );
-        const removable: SeedboxTorrent[] = torrents.flatMap((torrent) => {
-            const row = rows.get(torrent.hash);
-            if (!torrent.done || (row && !row.arrivedAt)) return [];
-            return [
-                {
-                    hash: torrent.hash,
-                    name: torrent.name,
-                    size: torrent.size,
-                    ratio: Number.isFinite(torrent.ratio)
-                        ? torrent.ratio
-                        : torrent.ratio === Infinity
-                          ? 999
-                          : null,
-                    doneAt: torrent.doneAt,
-                    state: row ? 'draft' : 'published',
-                },
-            ];
-        });
-        return { free: space.free, torrents: removable };
-    };
-
-    /** Supprime de la seedbox des torrents du ménage (avec leurs fichiers). */
-    cleanSeedbox = async (hashes: string[]) => {
-        const removable = new Set(
-            (await this.seedbox()).torrents.map((torrent) => torrent.hash),
-        );
-        for (const hash of hashes) {
-            if (!removable.has(hash)) continue;
-            await this.transmission.remove(hash, true);
-            this.dropUnlessWaiting(eq(downloads.hash, hash));
-        }
-        return this.seedbox();
-    };
-
     /** Envoie un résultat de la dernière recherche à Transmission. */
     send = async (
         guid: string,
@@ -762,7 +695,7 @@ export class Downloads {
             await this.track(added, release, library.id, sources, userId);
         } catch (error) {
             // Sans étiquettes ni ligne, le torrent serait perdu sur la
-            // seedbox (ni suivi, ni ménage) : retiré. Un torrent qui y
+            // seedbox (ni suivi, ni rapatrié) : retiré. Un torrent qui y
             // était déjà n'est pas le nôtre : laissé.
             if (!added.duplicate) {
                 await this.transmission
@@ -1006,33 +939,14 @@ export class Downloads {
 
     /**
      * Supprime de Bento seulement : plus suivi, ni rempli à l'ouverture. Le
-     * torrent reste dans Transmission (beluga-box le garde en partage) ;
-     * seul « Faire le ménage » le supprime de la seedbox.
+     * torrent reste dans Transmission (beluga-box le garde en partage) :
+     * Bento ne supprime jamais un torrent de la seedbox.
      */
     remove = async (id: number) => {
         this.row(id);
         this.db.delete(downloads).where(eq(downloads.id, id)).run();
         return this.list();
     };
-
-    /**
-     * Torrent supprimé de la seedbox : la ligne ne sert plus, sauf pour un
-     * brouillon arrivé pas encore rempli (elle porte son remplissage à
-     * l'ouverture ; retirée à sa publication).
-     */
-    private dropUnlessWaiting = (which: SQL) =>
-        this.db
-            .delete(downloads)
-            .where(
-                and(
-                    which,
-                    or(
-                        isNull(downloads.arrivedAt),
-                        isNotNull(downloads.filledAt),
-                    ),
-                ),
-            )
-            .run();
 
     /** Le brouillon a été rempli dans l'éditeur : plus de remplissage. */
     filled = (libraryId: number, folder: string) => {

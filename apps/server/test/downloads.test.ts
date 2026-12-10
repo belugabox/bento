@@ -111,17 +111,6 @@ const fakeTransmission = () => {
             torrents.delete(hash);
             removed.push({ hash, files });
         },
-        labelled: async (wanted: string) =>
-            [...torrents.values()]
-                .filter((t) => t.labels.includes(wanted))
-                .map((t) => ({
-                    hash: t.hashString,
-                    name: t.name,
-                    done: t.percentDone >= 1,
-                    size: t.sizeWhenDone,
-                    ratio: 1.5,
-                    doneAt: 1000,
-                })),
         downloadDir: async () => '/downloads',
         freeSpace: async () => 5_000_000,
     };
@@ -309,46 +298,6 @@ describe('results', () => {
     });
 });
 
-describe('seedbox', () => {
-    it('cleans only finished torrents whose files have arrived', async () => {
-        const { downloads, transmission } = service([
-            release('g1', 'Gantz T03 FRENCH'),
-        ]);
-        await downloads.search('Gantz');
-        await downloads.send('g1', [], null);
-        const sent = transmission.torrents.get('hash1')!;
-        sent.percentDone = 1;
-        // Publié (plus suivi) : terminé, étiquette bento.
-        transmission.torrents.set('hash9', {
-            ...sent,
-            hashString: 'hash9',
-            name: 'Akira',
-            labels: ['bento'],
-        });
-        // D'un autre (beluga-box) : jamais proposé.
-        transmission.torrents.set('hash8', {
-            ...sent,
-            hashString: 'hash8',
-            labels: ['type:manga'],
-        });
-        const seedbox = await downloads.seedbox();
-        expect(seedbox.free).toBe(5_000_000);
-        // hash1 : terminé, mais pas encore rapatrié.
-        expect(seedbox.torrents).toEqual([
-            {
-                hash: 'hash9',
-                name: 'Akira',
-                size: 1000,
-                ratio: 1.5,
-                doneAt: 1000,
-                state: 'published',
-            },
-        ]);
-        await downloads.cleanSeedbox(['hash9', 'hash1', 'hash8']);
-        expect(transmission.removed).toEqual([{ hash: 'hash9', files: true }]);
-    });
-});
-
 describe('send and follow', () => {
     it('adds the torrent with the beluga-box labels', async () => {
         const { downloads, transmission } = service([
@@ -468,34 +417,6 @@ describe('send and follow', () => {
         expect(transmission.removed).toEqual([]);
         expect(transmission.torrents.has('hash1')).toBe(true);
         expect(transmission.torrents.has('hash2')).toBe(true);
-    });
-
-    it('keeps an arrived draft to fill when its torrent is cleaned from the seedbox', async () => {
-        const { downloads, transmission } = service([
-            release('g1', 'Akira T01 FRENCH'),
-        ]);
-        await downloads.search('Akira');
-        await downloads.send('g1', [{ site: 'bedetheque', id: '123' }], null);
-        await writeCbz(ctx.file('_draft/Akira/Akira T01.cbz'));
-        const size = (await stat(ctx.file('_draft/Akira/Akira T01.cbz'))).size;
-        const torrent = transmission.torrents.get('hash1')!;
-        torrent.percentDone = 1;
-        torrent.files = [{ name: 'Akira/Akira T01.cbz', length: size }];
-        const [row] = (await downloads.list()).downloads;
-        expect(row!.state).toBe('arrived');
-        // Torrent supprimé de la seedbox : la ligne porte encore le
-        // remplissage.
-        await downloads.cleanSeedbox(['hash1']);
-        expect(transmission.removed).toEqual([{ hash: 'hash1', files: true }]);
-        const after = await downloads.list();
-        expect(after.downloads.map((d) => d.state)).toEqual(['arrived']);
-        expect(
-            (await ctx.files.drafts(ctx.library.id)).find(
-                (d) => d.folder === '_draft/Akira',
-            )?.autoFill,
-        ).toBe(true);
-        // Supprimée de Bento : plus suivie.
-        expect((await downloads.remove(row!.id)).downloads).toEqual([]);
     });
 
     it('removes a torrent it could not label', async () => {
