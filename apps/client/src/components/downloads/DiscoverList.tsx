@@ -4,17 +4,19 @@ import {
     Anchor,
     Badge,
     Button,
-    Chip,
+    Checkbox,
     Group,
     Loader,
     Paper,
+    Popover,
+    ScrollArea,
     Stack,
     Switch,
     Text,
     Title,
     Tooltip,
 } from '@mantine/core';
-import { IconEyeOff, IconSearch } from '@tabler/icons-react';
+import { IconEyeOff, IconFilter, IconSearch } from '@tabler/icons-react';
 import { Fragment, useEffect, useState } from 'react';
 
 import { sourceUrl } from '@server/types';
@@ -257,42 +259,55 @@ export const DiscoverList = ({
                         {new Date(data.fetchedAt).toLocaleDateString('fr-FR')}.
                     </Text>
                 )}
-                {data.types.length > 0 && (
-                    <Stack gap={4}>
-                        <Text size="sm" fw={500}>
-                            Types des populaires et incontournables
-                        </Text>
-                        <Chip.Group
-                            multiple
-                            value={selectedTypes}
-                            onChange={chooseTypes}
-                        >
-                            <Group gap={6}>
-                                {data.types.map((type) => (
-                                    <Chip
-                                        key={type.name}
-                                        value={type.name}
-                                        size="xs"
-                                    >
-                                        {type.name} ({formatNumber(type.count)})
-                                    </Chip>
-                                ))}
-                            </Group>
-                        </Chip.Group>
-                        {typesError && (
-                            <Text size="sm" c="red">
-                                Types non enregistrés : {typesError}
-                            </Text>
-                        )}
-                    </Stack>
+                <Group gap="md">
+                    <Switch
+                        label="Disponibles seulement"
+                        checked={availableOnly}
+                        onChange={(event) =>
+                            setAvailableOnly(event.currentTarget.checked)
+                        }
+                    />
+                    {data.types.length > 0 && (
+                        <Popover position="bottom-start" shadow="md">
+                            <Popover.Target>
+                                <Button
+                                    size="xs"
+                                    variant="default"
+                                    leftSection={<IconFilter size={14} />}
+                                >
+                                    Types ({selectedTypes.length})
+                                </Button>
+                            </Popover.Target>
+                            <Popover.Dropdown>
+                                <Text size="xs" c="dimmed" mb={6}>
+                                    Populaires et incontournables
+                                </Text>
+                                <Checkbox.Group
+                                    value={selectedTypes}
+                                    onChange={chooseTypes}
+                                >
+                                    <ScrollArea.Autosize mah={280}>
+                                        <Stack gap={6}>
+                                            {data.types.map((type) => (
+                                                <Checkbox
+                                                    key={type.name}
+                                                    value={type.name}
+                                                    size="xs"
+                                                    label={`${type.name} (${formatNumber(type.count)})`}
+                                                />
+                                            ))}
+                                        </Stack>
+                                    </ScrollArea.Autosize>
+                                </Checkbox.Group>
+                            </Popover.Dropdown>
+                        </Popover>
+                    )}
+                </Group>
+                {typesError && (
+                    <Text size="sm" c="red">
+                        Types non enregistrés : {typesError}
+                    </Text>
                 )}
-                <Switch
-                    label="Disponibles seulement"
-                    checked={availableOnly}
-                    onChange={(event) =>
-                        setAvailableOnly(event.currentTarget.checked)
-                    }
-                />
             </Stack>
             {KINDS.map(({ kind, title }) => {
                 const sections = data.sections.filter(

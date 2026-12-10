@@ -1167,6 +1167,9 @@ describe('Discover tab', () => {
             'GET /downloads': { enabled: true, error: null, downloads: [] },
         });
         show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Types (1)' }),
+        );
         const josei = await screen.findByRole('checkbox', {
             name: 'Josei (5)',
         });
