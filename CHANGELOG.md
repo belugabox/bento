@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.4.1](https://github.com/belugabox/bento/compare/v1.4.0...v1.4.1) (2026-12-10)
+
+
+### Nouveautés
+
+* **downloads:** average volume size of Bento and of each torrent when completing a series ([f25603a](https://github.com/belugabox/bento/commit/f25603ab80fc9bb39faeb12d84f380522598e317))
+* **series:** type the number of published volumes of a series ([a3285d7](https://github.com/belugabox/bento/commit/a3285d7a5702f1453db2f514064715f4c60c2757))
+
+
+### Corrections
+
+* **downloads:** retry the discover lists later and later when Manga-news refuses, and say when ([33b2e20](https://github.com/belugabox/bento/commit/33b2e201a9fb611c232703fd7d57ff368d50fe0d))
+
+
+### Divers
+
+* release 1.4.1 ([a694a3b](https://github.com/belugabox/bento/commit/a694a3ba97b954b8c5eb2169d9f7fa804f69a0e5))
+
 ## [1.4.0](https://github.com/belugabox/bento/compare/v1.3.0...v1.4.0) (2026-12-10)
 
 
