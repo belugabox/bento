@@ -1002,6 +1002,7 @@ describe('Discover tab', () => {
         fetchedAt: 1,
         refreshing: false,
         error: null,
+        retryAt: null,
         checks: { done: 2, remaining: 1, pausedUntil: null },
         types: [
             { name: 'Seinen', selected: true, count: 2 },
@@ -1097,6 +1098,27 @@ describe('Discover tab', () => {
         expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
             series: [{ key: 'akira', name: 'Akira' }],
         });
+    });
+
+    it('says when the lists will be read again after a refusal', async () => {
+        const retryAt = new Date(2026, 11, 10, 15, 10).getTime();
+        mockServer({
+            'GET /downloads/discover': {
+                ...VIEW,
+                fetchedAt: null,
+                sections: [],
+                types: [],
+                error: 'Manga-news refuse pour l’instant (protection anti-robot)',
+                retryAt,
+            },
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        expect(
+            await screen.findByText(
+                'Listes de Manga-news pas encore lues. Manga-news refuse pour l’instant (protection anti-robot) : nouvel essai vers 15:10.',
+            ),
+        ).toBeTruthy();
     });
 
     it('chooses the types of the lists', async () => {

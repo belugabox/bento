@@ -51,6 +51,18 @@ const checkedLabel = (count: number) => {
     return `${formatNumber(count)} série${s} vérifiée${s}`;
 };
 
+const timeLabel = (ms: number) =>
+    new Date(ms).toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+
+/** « Manga-news refuse… : nouvel essai vers 15:10. » */
+const errorLabel = (error: string, retryAt: number | null) =>
+    retryAt === null
+        ? error
+        : `${error} : nouvel essai vers ${timeLabel(retryAt)}.`;
+
 const capitalized = (text: string) =>
     text.charAt(0).toLocaleUpperCase('fr-FR') + text.slice(1);
 
@@ -182,7 +194,9 @@ export const DiscoverList = ({
     const [typesError, setTypesError] = useState<string | null>(null);
     const data = view.data;
     const busy = !!data && (data.refreshing || data.fetchedAt === null);
-    const waiting = !!data && data.checks.remaining > 0;
+    // Séries à vérifier, ou listes à relire après un refus.
+    const waiting =
+        !!data && (data.checks.remaining > 0 || data.retryAt !== null);
     const { reload } = view;
 
     useEffect(() => {
@@ -204,8 +218,9 @@ export const DiscoverList = ({
     if (!data) return null;
     if (data.fetchedAt === null) {
         return data.error ? (
-            <Alert color="red" variant="light">
-                Listes de Manga-news illisibles : {data.error}
+            <Alert color="orange" variant="light">
+                Listes de Manga-news pas encore lues.{' '}
+                {errorLabel(data.error, data.retryAt)}
             </Alert>
         ) : (
             <Group gap="xs">
@@ -246,17 +261,14 @@ export const DiscoverList = ({
                 {pausedUntil !== null && (
                     <Text size="sm" c="orange">
                         Prowlarr ne répond pas : reprise à{' '}
-                        {new Date(pausedUntil).toLocaleTimeString('fr-FR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                        })}
-                        .
+                        {timeLabel(pausedUntil)}.
                     </Text>
                 )}
                 {data.error && (
                     <Text size="sm" c="orange">
-                        Listes non relues ({data.error}) : celles du{' '}
-                        {new Date(data.fetchedAt).toLocaleDateString('fr-FR')}.
+                        Listes du{' '}
+                        {new Date(data.fetchedAt).toLocaleDateString('fr-FR')},
+                        non relues. {errorLabel(data.error, data.retryAt)}
                     </Text>
                 )}
                 <Group gap="md">
