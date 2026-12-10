@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.0](https://github.com/belugabox/bento/compare/v1.3.0...v1.4.0) (2026-12-10)
+
+
+### Nouveautés
+
+* **downloads:** choose the types of the discover lists (seinen, shonen, shojo, manhwa by default) ([833b30f](https://github.com/belugabox/bento/commit/833b30f8ee0caf390d697c34991a478ad02f080e))
+* **downloads:** compact type picker in the discover tab ([78e2b80](https://github.com/belugabox/bento/commit/78e2b8039a80a1712022a2871c0236df0bf88ea7))
+* **downloads:** deleting a download only removes it from Bento, never from Transmission ([d0a9361](https://github.com/belugabox/bento/commit/d0a9361759405326c9e620955fd2de8b3eca6d23))
+* **downloads:** discover tab with Manga-news lists and availability on the indexers ([9614ac1](https://github.com/belugabox/bento/commit/9614ac19e50ed9b7d0170d2b5118ef586cc2482d))
+* **downloads:** remove the seedbox cleaning, Bento never deletes torrents from Transmission ([26cd631](https://github.com/belugabox/bento/commit/26cd6315cdc2d8be1ade8f23f24ba286a5bdf2e6))
+
 ## [1.3.0](https://github.com/belugabox/bento/compare/v1.2.0...v1.3.0) (2026-12-09)
 
 
