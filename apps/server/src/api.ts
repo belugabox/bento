@@ -68,7 +68,7 @@ import { NightMaintenance } from './library/maintenance';
 import {
     countToClassify,
     listManagedSeries,
-    setVolumeCountSite,
+    setVolumeCount,
 } from './library/management';
 import { isPageWidth } from './library/pageWidths';
 import {
@@ -1293,21 +1293,23 @@ export const createApi = ({
         .get('/manage/series/to-classify', requireAdmin, (c) =>
             c.json({ count: countToClassify(db) }),
         )
-        // Fiche qui donne le nombre de tomes parus ; null : automatique.
+        // Nombre de tomes parus : d'après une fiche, saisi (`count`), ou
+        // automatique (les deux à null).
         .put(
-            '/manage/series/:id/volume-count-site',
+            '/manage/series/:id/volume-count',
             requireAdmin,
             zValidator('param', idParam),
             zValidator(
                 'json',
                 z.object({
                     site: z.enum(['manga-news', 'bedetheque']).nullable(),
+                    count: z.number().int().min(1).max(500).nullable(),
                 }),
             ),
             (c) => {
-                const { site } = c.req.valid('json');
-                setVolumeCountSite(db, c.req.valid('param').id, site);
-                return c.json({ site });
+                const value = c.req.valid('json');
+                setVolumeCount(db, c.req.valid('param').id, value);
+                return c.json(value);
             },
         )
         // Fiche proposée (trouvée la nuit) : liée, ou refusée pour de bon.

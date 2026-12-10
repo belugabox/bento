@@ -94,6 +94,7 @@ export const listManagedSeries = (db: Db) => {
             ...coverVolumeSql,
             sources: series.sources,
             volumeCountSite: series.volumeCountSite,
+            publishedCount: series.publishedCount,
             // Tomes numérotés (« 1|2|5 ») et intégrales : tomes manquants.
             volumeNumbers: sql<
                 string | null
@@ -159,6 +160,7 @@ export const listManagedSeries = (db: Db) => {
                         ],
                         publishedCounts(parseSources(sources), sheets),
                         row.volumeCountSite,
+                        row.publishedCount,
                     ),
                     ...ratingFields(rating),
                     // Sites des fiches liées (filtre « Sans fiche Bedetheque »).
@@ -190,17 +192,24 @@ export const countToClassify = (db: Db) =>
     ).count;
 
 /**
- * Fiche qui donne le nombre de tomes parus d'une série (tomes manquants) ;
- * null : la plus proche des tomes de Bento.
+ * Nombre de tomes parus d'une série (tomes manquants) : d'après une fiche
+ * choisie (`site`), saisi par l'admin (`count`), ou, sans l'un ni l'autre,
+ * d'après la fiche la plus proche des tomes de Bento.
  */
-export const setVolumeCountSite = (
+export const setVolumeCount = (
     db: Db,
     seriesId: number,
-    site: 'manga-news' | 'bedetheque' | null,
+    {
+        site,
+        count,
+    }: { site: 'manga-news' | 'bedetheque' | null; count: number | null },
 ) => {
     const updated = db
         .update(series)
-        .set({ volumeCountSite: site })
+        .set({
+            volumeCountSite: count === null ? site : null,
+            publishedCount: count,
+        })
         .where(eq(series.id, seriesId))
         .returning({ id: series.id })
         .get();

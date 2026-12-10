@@ -276,7 +276,10 @@ export class Downloads {
                 seriesId: row.id,
                 name: row.name,
                 missing: row.volumesStatus.missing,
-                published: row.volumesStatus.published?.count ?? null,
+                published:
+                    row.volumesStatus.manual ??
+                    row.volumesStatus.published?.count ??
+                    null,
                 count: row.volumeCount,
                 status: row.status,
                 coverUpdatedAt: row.coverUpdatedAt,

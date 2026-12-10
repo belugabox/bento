@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { series } from '../src/db/schema';
 import { getSeries, listSeries } from '../src/library/catalog';
-import {
-    listManagedSeries,
-    setVolumeCountSite,
-} from '../src/library/management';
+import { listManagedSeries, setVolumeCount } from '../src/library/management';
 import { publishedCounts, volumesStatus } from '../src/library/missingVolumes';
 import { sheetSeen } from '../src/library/sheets';
 import { setup, writeCbz } from './helpers';
@@ -24,6 +21,7 @@ describe('missing volumes', () => {
             others: [],
             missing: [3, 4, 6, 7],
             chosen: null,
+            manual: null,
         });
         // Plus de tomes que la fiche n'en connaît : les trous seulement.
         expect(
@@ -35,6 +33,7 @@ describe('missing volumes', () => {
             others: [],
             missing: [1],
             chosen: null,
+            manual: null,
         });
         // Numéros non entiers : à part.
         expect(
@@ -62,6 +61,7 @@ describe('missing volumes', () => {
             others: [mn(37)],
             missing: [],
             chosen: null,
+            manual: null,
         });
         // Une série incomplète : les deux sites d'accord.
         expect(
@@ -71,6 +71,7 @@ describe('missing volumes', () => {
             others: [],
             missing: [3, 4],
             chosen: null,
+            manual: null,
         });
     });
 
@@ -85,11 +86,28 @@ describe('missing volumes', () => {
             others: [bdt(12)],
             missing: [13, 14],
             chosen: 'manga-news',
+            manual: null,
         });
         // Fiche choisie sans nombre : l'automatique.
         expect(
             volumesStatus(twelve, [bdt(12)], 'manga-news').published,
         ).toEqual(bdt(12));
+    });
+
+    it('follows the count typed by the admin before any sheet', () => {
+        // Ping Pong : Bedetheque mêle tomes et intégrales (7), 5 tomes parus.
+        const five = Array.from({ length: 4 }, (_, i) => volume(String(i + 1)));
+        expect(volumesStatus(five, [bdt(7), mn(5)], 'bedetheque', 5)).toEqual({
+            published: null,
+            others: [bdt(7), mn(5)],
+            missing: [5],
+            chosen: 'bedetheque',
+            manual: 5,
+        });
+        // Plus de tomes que le nombre saisi : les trous seulement.
+        expect(
+            volumesStatus([volume('1'), volume('3')], [], null, 2).missing,
+        ).toEqual([2]);
     });
 
     it('counts the specials of Bento in the Manga-news count, not in the Bedetheque one', () => {
@@ -154,6 +172,7 @@ describe('missing volumes of a series', () => {
             others: [],
             missing: [3],
             chosen: null,
+            manual: null,
         });
         // Réservé à l'admin (page Séries) : pas sur la fiche série.
         expect(getSeries(ctx.db, ADMIN, gantz!.id)).not.toHaveProperty(
@@ -173,17 +192,31 @@ describe('missing volumes of a series', () => {
             others: [],
             missing: [3, 5, 6],
             chosen: null,
+            manual: null,
         });
 
         // Choix de l'admin : gardé avec la série (puis de nouveau automatique).
-        setVolumeCountSite(ctx.db, gantz!.id, 'manga-news');
+        setVolumeCount(ctx.db, gantz!.id, { site: 'manga-news', count: null });
         expect(listManagedSeries(ctx.db)[0]!.volumesStatus.chosen).toBe(
             'manga-news',
         );
-        setVolumeCountSite(ctx.db, gantz!.id, null);
-        expect(listManagedSeries(ctx.db)[0]!.volumesStatus.chosen).toBeNull();
-        expect(() => setVolumeCountSite(ctx.db, 999, null)).toThrow(
-            'Série introuvable',
-        );
+        // Nombre saisi : il remplace la fiche choisie.
+        setVolumeCount(ctx.db, gantz!.id, { site: 'manga-news', count: 4 });
+        expect(listManagedSeries(ctx.db)[0]!.volumesStatus).toEqual({
+            published: null,
+            others: [{ site: 'manga-news', count: 6 }],
+            missing: [3],
+            chosen: null,
+            manual: 4,
+        });
+        setVolumeCount(ctx.db, gantz!.id, { site: null, count: null });
+        expect(listManagedSeries(ctx.db)[0]!.volumesStatus).toMatchObject({
+            chosen: null,
+            manual: null,
+            missing: [3, 5, 6],
+        });
+        expect(() =>
+            setVolumeCount(ctx.db, 999, { site: null, count: null }),
+        ).toThrow('Série introuvable');
     });
 });

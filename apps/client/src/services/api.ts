@@ -641,15 +641,21 @@ export const setSeriesStatus = (
 /** Gestion des séries (admin) : toutes, avec taille, pages et fiche. */
 export const fetchManagedSeries = () => json(api.manage.series.$get());
 
-/** Fiche qui donne le nombre de tomes parus ; null : automatique. */
-export const setVolumeCountSite = (
+/**
+ * Nombre de tomes parus : d'après une fiche (`site`), saisi (`count`), ou
+ * automatique (les deux à null).
+ */
+export const setVolumeCount = (
     seriesId: number,
-    site: 'manga-news' | 'bedetheque' | null,
+    value: {
+        site: 'manga-news' | 'bedetheque' | null;
+        count: number | null;
+    },
 ) =>
     json(
-        api.manage.series[':id']['volume-count-site'].$put({
+        api.manage.series[':id']['volume-count'].$put({
             param: { id: String(seriesId) },
-            json: { site },
+            json: value,
         }),
     );
 

@@ -1,0 +1,1 @@
+ALTER TABLE `series` ADD `published_count` integer;
