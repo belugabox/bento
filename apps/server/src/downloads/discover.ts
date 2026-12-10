@@ -45,10 +45,9 @@ export const CHECK_AGAIN_MS = 14 * 24 * 60 * 60_000;
 /** Après un échec de Prowlarr, pause d'une heure. */
 export const CHECK_PAUSE_MS = 60 * 60_000;
 const TICK_MS = 60_000;
-// Types des listes de Manga-news qui ne sont pas des séries à lire ici.
-const SKIPPED_TYPES = new Set(
-    ['Artbook', 'Roman', 'Ecchi-Hentai', 'Recueil-de-photos'].map(genreKey),
-);
+const TYPES_KEY = 'discoverTypes';
+/** Types des listes montrés tant que l'admin n'en a pas choisi d'autres. */
+export const DEFAULT_DISCOVER_TYPES = ['Seinen', 'Shonen', 'Shojo', 'Manhwa'];
 
 type ThemeList = { name: string; series: ListedSeries[] };
 
@@ -82,6 +81,12 @@ export type DiscoverView = {
     error: string | null;
     sections: DiscoverSection[];
     checks: { done: number; remaining: number; pausedUntil: number | null };
+    /**
+     * Types des listes Populaires et Incontournables (« Seinen »,
+     * « Josei »…), avec les séries à proposer de chacun ; seuls les types
+     * choisis sont montrés et cherchés sur les indexeurs.
+     */
+    types: { name: string; selected: boolean; count: number }[];
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -226,6 +231,61 @@ export class Discovery {
         }
     };
 
+    // --- Types montrés --------------------------------------------------------
+
+    /** Types choisis par l'admin (sinon ceux par défaut). */
+    selectedTypes = (): string[] => {
+        const row = this.db
+            .select()
+            .from(settingsTable)
+            .where(eq(settingsTable.key, TYPES_KEY))
+            .get();
+        return Array.isArray(row?.value)
+            ? (row.value as string[])
+            : DEFAULT_DISCOVER_TYPES;
+    };
+
+    saveTypes = (types: string[]) => {
+        const unique = [
+            ...new Map(types.map((type) => [genreKey(type), type])).values(),
+        ];
+        this.db
+            .insert(settingsTable)
+            .values({ key: TYPES_KEY, value: unique })
+            .onConflictDoUpdate({
+                target: settingsTable.key,
+                set: { value: unique },
+            })
+            .run();
+    };
+
+    /** Types des listes, avec le nombre de séries à proposer de chacun. */
+    private typesOf = (lists: SavedLists) => {
+        const stateOf = this.known();
+        const selected = new Set(this.selectedTypes().map(genreKey));
+        const types = new Map<
+            string,
+            { name: string; selected: boolean; ids: Set<string> }
+        >();
+        for (const block of [...lists.popular, ...lists.mustRead]) {
+            const key = genreKey(block.type);
+            const entry = types.get(key) ?? {
+                name: block.type,
+                selected: selected.has(key),
+                ids: new Set<string>(),
+            };
+            for (const item of block.series) {
+                if (stateOf(item) === null) entry.ids.add(item.id);
+            }
+            types.set(key, entry);
+        }
+        return [...types.values()].map(({ name, selected, ids }) => ({
+            name,
+            selected,
+            count: ids.size,
+        }));
+    };
+
     // --- Séries montrées ----------------------------------------------------
 
     /**
@@ -280,12 +340,13 @@ export class Discovery {
                 inBento: states.filter((state) => state === 'bento').length,
             });
         };
+        const selected = new Set(this.selectedTypes().map(genreKey));
         for (const block of lists.popular) {
-            if (!SKIPPED_TYPES.has(genreKey(block.type)))
+            if (selected.has(genreKey(block.type)))
                 add('popular', block.type, block.series);
         }
         for (const block of lists.mustRead) {
-            if (!SKIPPED_TYPES.has(genreKey(block.type)))
+            if (selected.has(genreKey(block.type)))
                 add('must-read', block.type, block.series);
         }
         for (const theme of lists.themes) {
@@ -328,6 +389,7 @@ export class Discovery {
                 error: this.error,
                 sections: [],
                 checks: { done: 0, remaining: 0, pausedUntil: null },
+                types: [],
             };
         }
         const sections = this.sections(lists);
@@ -364,6 +426,7 @@ export class Discovery {
                 pausedUntil:
                     this.pausedUntil > this.now() ? this.pausedUntil : null,
             },
+            types: this.typesOf(lists),
         };
     };
 

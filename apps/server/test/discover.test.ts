@@ -145,10 +145,10 @@ describe('Discovery', () => {
             ]),
         ).toEqual([
             // Black Clover est masquée.
+            // Webtoons et artbooks ne sont pas des types choisis par défaut.
             ['popular', 'Shonen', ["Attaque Des Titans (l')", 'Blue Lock'], 0],
-            ['popular', 'Webtoon-Webcomic', ['Tower of God - Saison 1'], 0],
             // 20th Century Boys (par sa fiche) et Ajin (par son nom) sont
-            // dans Bento ; l'artbook n'est pas montré.
+            // dans Bento.
             ['must-read', 'Seinen', ['Akira'], 2],
             [
                 'must-read',
@@ -172,9 +172,15 @@ describe('Discovery', () => {
         ]);
         expect(view.checks).toEqual({
             done: 0,
-            remaining: 10,
+            remaining: 9,
             pausedUntil: null,
         });
+        expect(view.types).toEqual([
+            { name: 'Shonen', selected: true, count: 4 },
+            { name: 'Webtoon-Webcomic', selected: false, count: 1 },
+            { name: 'Seinen', selected: true, count: 1 },
+            { name: 'Artbook', selected: false, count: 1 },
+        ]);
         expect(view.sections[0]!.series[0]).toMatchObject({
             id: 'Attaque-Des-Titans-l',
             key: 'l attaque des titans',
@@ -190,16 +196,33 @@ describe('Discovery', () => {
         expect(checked).toEqual(["Attaque Des Titans (l')", 'Black Clover']);
         const first = service.view().sections[0]!.series[0]!;
         expect(first.availability).toEqual({ ...FOUND, checkedAt: now });
-        expect(service.view().checks).toMatchObject({ done: 2, remaining: 9 });
+        expect(service.view().checks).toMatchObject({ done: 2, remaining: 8 });
 
         // Toutes vérifiées : plus rien à chercher.
         for (let i = 0; i < 20; i++) await service.checkNext();
-        expect(checked).toHaveLength(11);
+        expect(checked).toHaveLength(10);
         expect(service.view().checks).toMatchObject({ remaining: 0 });
 
         now += CHECK_AGAIN_MS + 1;
         await service.checkNext();
         expect(checked.at(-1)).toBe("Attaque Des Titans (l')");
+    });
+
+    it('shows and checks the chosen types only', async () => {
+        const service = discovery();
+        await service.refreshLists();
+        service.saveTypes(['webtoon-webcomic', 'Webtoon-Webcomic', 'Seinen']);
+        expect(service.selectedTypes()).toEqual(['Webtoon-Webcomic', 'Seinen']);
+        const view = service.view();
+        expect(
+            view.sections
+                .filter((section) => section.kind !== 'theme')
+                .map((section) => section.title),
+        ).toEqual(['Webtoon-Webcomic', 'Seinen']);
+        // Akira, Tower of God et les quatre séries du thème « survivre ».
+        expect(view.checks.remaining).toBe(6);
+        await service.checkNext();
+        expect(checked).toEqual(['Tower of God - Saison 1']);
     });
 
     it('pauses an hour when Prowlarr fails', async () => {
@@ -274,6 +297,22 @@ describe('route', () => {
             headers: { Cookie: admin },
         });
         expect(response.status).toBe(200);
-        expect((await response.json()).sections).toHaveLength(6);
+        expect((await response.json()).sections).toHaveLength(5);
+
+        const put = (cookie: string) =>
+            api.request('/downloads/discover/types', {
+                method: 'PUT',
+                headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ types: ['Artbook'] }),
+            });
+        expect((await put(reader)).status).toBe(403);
+        const saved = await put(admin);
+        expect(saved.status).toBe(200);
+        const view = (await saved.json()) as { sections: { title: string }[] };
+        expect(view.sections.map((section) => section.title)).toEqual([
+            'Artbook',
+            'guerre',
+            'survivre',
+        ]);
     });
 });

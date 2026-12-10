@@ -1064,6 +1064,10 @@ describe('Discover tab', () => {
         refreshing: false,
         error: null,
         checks: { done: 2, remaining: 1, pausedUntil: null },
+        types: [
+            { name: 'Seinen', selected: true, count: 2 },
+            { name: 'Josei', selected: false, count: 5 },
+        ],
         sections: [
             {
                 kind: 'popular',
@@ -1154,5 +1158,31 @@ describe('Discover tab', () => {
         expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
             series: [{ key: 'akira', name: 'Akira' }],
         });
+    });
+
+    it('chooses the types of the lists', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'PUT /downloads/discover/types': VIEW,
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        const josei = await screen.findByRole('checkbox', {
+            name: 'Josei (5)',
+        });
+        expect(
+            (
+                screen.getByRole('checkbox', {
+                    name: 'Seinen (2)',
+                }) as HTMLInputElement
+            ).checked,
+        ).toBe(true);
+        expect((josei as HTMLInputElement).checked).toBe(false);
+        fireEvent.click(josei);
+        await vi.waitFor(() =>
+            expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+                types: ['Seinen', 'Josei'],
+            }),
+        );
     });
 });

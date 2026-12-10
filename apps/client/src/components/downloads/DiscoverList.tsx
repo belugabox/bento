@@ -4,6 +4,7 @@ import {
     Anchor,
     Badge,
     Button,
+    Chip,
     Group,
     Loader,
     Paper,
@@ -23,6 +24,7 @@ import {
     type DiscoverSection,
     type DiscoverSeries,
     fetchDiscover,
+    saveDiscoverTypes,
 } from '@/services/api';
 import { useQuery } from '@/services/useQuery';
 
@@ -173,6 +175,9 @@ export const DiscoverList = ({
 }) => {
     const view = useQuery(fetchDiscover, []);
     const [availableOnly, setAvailableOnly] = useState(false);
+    // Types choisis ici (avant la réponse du serveur), et erreur d'envoi.
+    const [types, setTypes] = useState<string[] | null>(null);
+    const [typesError, setTypesError] = useState<string | null>(null);
     const data = view.data;
     const busy = !!data && (data.refreshing || data.fetchedAt === null);
     const waiting = !!data && data.checks.remaining > 0;
@@ -215,6 +220,16 @@ export const DiscoverList = ({
                 (!availableOnly || isAvailable(series)),
         );
     const { done, remaining, pausedUntil } = data.checks;
+    const selectedTypes =
+        types ??
+        data.types.filter((type) => type.selected).map((type) => type.name);
+    const chooseTypes = (chosen: string[]) => {
+        setTypes(chosen);
+        setTypesError(null);
+        saveDiscoverTypes(chosen)
+            .then(reload)
+            .catch((error: Error) => setTypesError(error.message));
+    };
 
     return (
         <Stack gap="lg">
@@ -241,6 +256,35 @@ export const DiscoverList = ({
                         Listes non relues ({data.error}) : celles du{' '}
                         {new Date(data.fetchedAt).toLocaleDateString('fr-FR')}.
                     </Text>
+                )}
+                {data.types.length > 0 && (
+                    <Stack gap={4}>
+                        <Text size="sm" fw={500}>
+                            Types des populaires et incontournables
+                        </Text>
+                        <Chip.Group
+                            multiple
+                            value={selectedTypes}
+                            onChange={chooseTypes}
+                        >
+                            <Group gap={6}>
+                                {data.types.map((type) => (
+                                    <Chip
+                                        key={type.name}
+                                        value={type.name}
+                                        size="xs"
+                                    >
+                                        {type.name} ({formatNumber(type.count)})
+                                    </Chip>
+                                ))}
+                            </Group>
+                        </Chip.Group>
+                        {typesError && (
+                            <Text size="sm" c="red">
+                                Types non enregistrés : {typesError}
+                            </Text>
+                        )}
+                    </Stack>
                 )}
                 <Switch
                     label="Disponibles seulement"

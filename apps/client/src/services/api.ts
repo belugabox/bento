@@ -440,6 +440,9 @@ export const fetchDiscover = () => json(api.downloads.discover.$get());
 export type DiscoverView = Awaited<ReturnType<typeof fetchDiscover>>;
 export type DiscoverSection = DiscoverView['sections'][number];
 export type DiscoverSeries = DiscoverSection['series'][number];
+/** Types des listes montrés (« Seinen », « Manhwa »…) ; rend la vue. */
+export const saveDiscoverTypes = (types: string[]) =>
+    json(api.downloads.discover.types.$put({ json: { types } }));
 /** Dernières recherches avec du texte, la plus récente d'abord. */
 export const fetchRecentSearches = () => json(api.downloads.recent.$get());
 /** Séries masquées dans les dernières sorties. */

@@ -122,6 +122,23 @@ export const createDownloadsRoutes = (
                 if (!discovery) throw badRequest(NOT_CONFIGURED);
                 return c.json(discovery.view());
             })
+            // Types des listes montrés (« Seinen », « Manhwa »…).
+            .put(
+                '/discover/types',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        types: z.array(z.string().min(1).max(100)).max(100),
+                    }),
+                ),
+                (c) => {
+                    service();
+                    if (!discovery) throw badRequest(NOT_CONFIGURED);
+                    discovery.saveTypes(c.req.valid('json').types);
+                    return c.json(discovery.view());
+                },
+            )
             .put(
                 '/hidden',
                 requireAdmin,
