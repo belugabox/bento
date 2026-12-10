@@ -80,6 +80,10 @@ const MAX_RECENT = 15;
 // Plage de tomes lue dans un nom : au-delà, une année ou un numéro étrange.
 const MAX_RANGE = 500;
 
+/** Taille moyenne d'un tome de Bento (octets), null sans tome. */
+const averageSize = ({ total, count }: { total: number; count: number }) =>
+    count > 0 ? Math.round(total / count) : null;
+
 const gigabytes = (bytes: number) =>
     `${(bytes / 1024 ** 3).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`;
 /** Série masquée dans les dernières sorties. */
@@ -281,6 +285,10 @@ export class Downloads {
                     row.volumesStatus.published?.count ??
                     null,
                 count: row.volumeCount,
+                averageSize: averageSize({
+                    total: row.size,
+                    count: row.volumeCount,
+                }),
                 status: row.status,
                 coverUpdatedAt: row.coverUpdatedAt,
                 coverVolumeId: row.coverVolumeId,
@@ -294,6 +302,7 @@ export class Downloads {
                 name: series.name,
                 number: volumes.number,
                 kind: volumes.kind,
+                size: volumes.size,
             })
             .from(series)
             .leftJoin(volumes, eq(volumes.seriesId, series.id))
@@ -318,6 +327,8 @@ export class Downloads {
                 id: number;
                 name: string;
                 numbers: Set<number>;
+                /** Taille des tomes de Bento (moyenne : comparer les torrents). */
+                sizes: { total: number; count: number };
                 cover: {
                     coverUpdatedAt: Date | null;
                     coverVolumeId: number | null;
@@ -332,6 +343,7 @@ export class Downloads {
                 id: row.id,
                 name: row.name,
                 numbers: new Set<number>(),
+                sizes: { total: 0, count: 0 },
                 cover: {
                     coverUpdatedAt: cover?.coverUpdatedAt ?? null,
                     coverVolumeId: cover?.coverVolumeId ?? null,
@@ -344,6 +356,10 @@ export class Downloads {
                 /^\d+$/.test(row.number)
             ) {
                 entry.numbers.add(Number(row.number));
+            }
+            if (row.size !== null && row.id === entry.id) {
+                entry.sizes.total += row.size;
+                entry.sizes.count++;
             }
             byKey.set(key, entry);
         }
@@ -532,6 +548,7 @@ export class Downloads {
                           missing,
                           fills,
                           count: match.numbers.size,
+                          averageSize: averageSize(match.sizes),
                           ...match.cover,
                       }
                     : null,

@@ -1155,6 +1155,11 @@ export const FindMangaPage = () => {
                                     shown[0]?.inBento?.missing ??
                                     []
                                 }
+                                averageSize={
+                                    completed?.averageSize ??
+                                    shown[0]?.inBento?.averageSize ??
+                                    null
+                                }
                                 releases={shown}
                                 isSent={isSent}
                                 onDownload={send}

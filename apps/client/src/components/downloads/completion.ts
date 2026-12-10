@@ -59,3 +59,9 @@ export const bestCompletion = (
         size: picks.reduce((sum, p) => sum + p.release.size, 0),
     };
 };
+
+/** Taille d'un tome du torrent (moyenne d'un pack), null sans numéros. */
+export const volumeSize = (release: ReleaseResult) =>
+    release.volumes
+        ? release.size / (release.volumes.to - release.volumes.from + 1)
+        : null;
