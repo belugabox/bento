@@ -432,6 +432,17 @@ export const fetchSeriesToComplete = () => json(api.downloads.missing.$get());
 export type SeriesToComplete = Awaited<
     ReturnType<typeof fetchSeriesToComplete>
 >[number];
+/**
+ * « Découvrir » : séries des listes de Manga-news que Bento n'a pas, et ce
+ * que les indexeurs en ont.
+ */
+export const fetchDiscover = () => json(api.downloads.discover.$get());
+export type DiscoverView = Awaited<ReturnType<typeof fetchDiscover>>;
+export type DiscoverSection = DiscoverView['sections'][number];
+export type DiscoverSeries = DiscoverSection['series'][number];
+/** Types des listes montrés (« Seinen », « Manhwa »…) ; rend la vue. */
+export const saveDiscoverTypes = (types: string[]) =>
+    json(api.downloads.discover.types.$put({ json: { types } }));
 /** Dernières recherches avec du texte, la plus récente d'abord. */
 export const fetchRecentSearches = () => json(api.downloads.recent.$get());
 /** Séries masquées dans les dernières sorties. */
@@ -441,13 +452,8 @@ export type HiddenSeries = Awaited<
 >[number];
 export const saveHiddenSeries = (series: HiddenSeries[]) =>
     json(api.downloads.hidden.$put({ json: { series } }));
-/** Place libre et torrents rapatriés de la seedbox (ménage). */
-export const fetchSeedbox = () => json(api.downloads.seedbox.$get());
-export type SeedboxTorrent = Awaited<
-    ReturnType<typeof fetchSeedbox>
->['torrents'][number];
-export const cleanSeedbox = (hashes: string[]) =>
-    json(api.downloads.seedbox.clean.$post({ json: { hashes } }));
+/** Place libre sur la seedbox (null : inconnue). */
+export const fetchSpace = () => json(api.downloads.space.$get());
 /** Options de recherche par défaut (catégories par indexeur, VF seule). */
 export const fetchFindOptions = () => json(api.downloads.options.$get());
 export type FindOptions = Awaited<ReturnType<typeof fetchFindOptions>>;
@@ -460,12 +466,11 @@ export const pauseDownload = (downloadId: number) =>
     json(api.downloads[':id'].pause.$post(id(downloadId)));
 export const resumeDownload = (downloadId: number) =>
     json(api.downloads[':id'].resume.$post(id(downloadId)));
-/** Retire de la liste ; avec `torrent`, le supprime aussi de la seedbox. */
-export const deleteDownload = (downloadId: number, torrent: boolean) =>
+/** Supprime de Bento seulement (le torrent reste dans Transmission). */
+export const deleteDownload = (downloadId: number) =>
     json(
         api.downloads[':id'].$delete({
             ...id(downloadId),
-            query: { torrent: torrent ? '1' : '0' },
         }),
     );
 /** Brouillon téléchargé rempli dans l'éditeur : il ne l'est plus ensuite. */

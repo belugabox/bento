@@ -352,6 +352,17 @@ export class MangaNews {
         return html ? parseSearchPage(html) : [];
     };
 
+    /**
+     * Une page du site par son chemin (« incontournable »,
+     * « themes/survivre?page=2 ») ; undefined si elle n'existe pas.
+     */
+    page = async (path: string, options?: { retry?: boolean }) => {
+        if (!/^[a-z0-9-]+\/?(?:[a-z0-9-]+)?(?:\?page=\d{1,3})?$/i.test(path)) {
+            throw badRequest('Page Manga-news invalide');
+        }
+        return this.get(`${BASE_URL}/${path}`, options);
+    };
+
     /** Fiche d'une série, par la fin de son adresse. */
     series = async (id: string, options?: { retry?: boolean }) => {
         if (!/^[^/?#\\\s]+$/.test(id)) {

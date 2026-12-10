@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import { type AuthEnv, requireAdmin } from './auth/routes';
+import type { Discovery } from './downloads/discover';
 import type { Downloads } from './downloads/downloads';
 import { METADATA_SOURCES, isSourceId } from './metadata/sourceLink';
 import { badRequest } from './tools/errors';
@@ -57,7 +58,10 @@ const findOptionsSchema = z.object({
     preferDigital: z.boolean().default(false),
 });
 
-export const createDownloadsRoutes = (downloads?: Downloads) => {
+export const createDownloadsRoutes = (
+    downloads?: Downloads,
+    discovery?: Discovery,
+) => {
     const service = () => {
         if (!downloads) throw badRequest(NOT_CONFIGURED);
         return downloads;
@@ -111,6 +115,30 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
             .get('/missing', requireAdmin, (c) =>
                 c.json(service().toComplete()),
             )
+            // « Découvrir » : listes de Manga-news et ce qu'en ont les
+            // indexeurs.
+            .get('/discover', requireAdmin, (c) => {
+                service();
+                if (!discovery) throw badRequest(NOT_CONFIGURED);
+                return c.json(discovery.view());
+            })
+            // Types des listes montrés (« Seinen », « Manhwa »…).
+            .put(
+                '/discover/types',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        types: z.array(z.string().min(1).max(100)).max(100),
+                    }),
+                ),
+                (c) => {
+                    service();
+                    if (!discovery) throw badRequest(NOT_CONFIGURED);
+                    discovery.saveTypes(c.req.valid('json').types);
+                    return c.json(discovery.view());
+                },
+            )
             .put(
                 '/hidden',
                 requireAdmin,
@@ -128,27 +156,6 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
                     }),
                 ),
                 (c) => c.json(service().saveHidden(c.req.valid('json').series)),
-            )
-            .get('/seedbox', requireAdmin, async (c) =>
-                c.json(await service().seedbox()),
-            )
-            .post(
-                '/seedbox/clean',
-                requireAdmin,
-                zValidator(
-                    'json',
-                    z.object({
-                        hashes: z
-                            .array(z.string().regex(/^[0-9a-f]{40}$/))
-                            .max(500),
-                    }),
-                ),
-                async (c) =>
-                    c.json(
-                        await service().cleanSeedbox(
-                            c.req.valid('json').hashes,
-                        ),
-                    ),
             )
             .get('/options', requireAdmin, (c) =>
                 c.json(service().findOptions()),
@@ -219,17 +226,8 @@ export const createDownloadsRoutes = (downloads?: Downloads) => {
                 '/:id',
                 requireAdmin,
                 zValidator('param', idParam),
-                zValidator(
-                    'query',
-                    z.object({ torrent: z.enum(['0', '1']).optional() }),
-                ),
                 async (c) =>
-                    c.json(
-                        await service().remove(
-                            c.req.valid('param').id,
-                            c.req.valid('query').torrent === '1',
-                        ),
-                    ),
+                    c.json(await service().remove(c.req.valid('param').id)),
             )
     );
 };

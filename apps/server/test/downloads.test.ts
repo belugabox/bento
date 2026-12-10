@@ -111,17 +111,6 @@ const fakeTransmission = () => {
             torrents.delete(hash);
             removed.push({ hash, files });
         },
-        labelled: async (wanted: string) =>
-            [...torrents.values()]
-                .filter((t) => t.labels.includes(wanted))
-                .map((t) => ({
-                    hash: t.hashString,
-                    name: t.name,
-                    done: t.percentDone >= 1,
-                    size: t.sizeWhenDone,
-                    ratio: 1.5,
-                    doneAt: 1000,
-                })),
         downloadDir: async () => '/downloads',
         freeSpace: async () => 5_000_000,
     };
@@ -309,46 +298,6 @@ describe('results', () => {
     });
 });
 
-describe('seedbox', () => {
-    it('cleans only finished torrents whose files have arrived', async () => {
-        const { downloads, transmission } = service([
-            release('g1', 'Gantz T03 FRENCH'),
-        ]);
-        await downloads.search('Gantz');
-        await downloads.send('g1', [], null);
-        const sent = transmission.torrents.get('hash1')!;
-        sent.percentDone = 1;
-        // Publié (plus suivi) : terminé, étiquette bento.
-        transmission.torrents.set('hash9', {
-            ...sent,
-            hashString: 'hash9',
-            name: 'Akira',
-            labels: ['bento'],
-        });
-        // D'un autre (beluga-box) : jamais proposé.
-        transmission.torrents.set('hash8', {
-            ...sent,
-            hashString: 'hash8',
-            labels: ['type:manga'],
-        });
-        const seedbox = await downloads.seedbox();
-        expect(seedbox.free).toBe(5_000_000);
-        // hash1 : terminé, mais pas encore rapatrié.
-        expect(seedbox.torrents).toEqual([
-            {
-                hash: 'hash9',
-                name: 'Akira',
-                size: 1000,
-                ratio: 1.5,
-                doneAt: 1000,
-                state: 'published',
-            },
-        ]);
-        await downloads.cleanSeedbox(['hash9', 'hash1', 'hash8']);
-        expect(transmission.removed).toEqual([{ hash: 'hash9', files: true }]);
-    });
-});
-
 describe('send and follow', () => {
     it('adds the torrent with the beluga-box labels', async () => {
         const { downloads, transmission } = service([
@@ -446,7 +395,7 @@ describe('send and follow', () => {
         expect((await downloads.list()).downloads).toHaveLength(0);
     });
 
-    it('pauses, resumes, forgets or removes a torrent with its files', async () => {
+    it('pauses, resumes, and removes from Bento only', async () => {
         const { downloads, transmission } = service([
             release('g1', 'Gantz T03'),
             release('g2', 'Gantz T04'),
@@ -461,38 +410,13 @@ describe('send and follow', () => {
         expect((await downloads.resume(first!.id)).downloads[1]!.state).toBe(
             'downloading',
         );
-        await downloads.remove(first!.id, false);
-        expect(transmission.removed).toEqual([]);
-        const after = await downloads.remove(second!.id, true);
-        expect(transmission.removed).toEqual([{ hash: 'hash2', files: true }]);
+        await downloads.remove(first!.id);
+        const after = await downloads.remove(second!.id);
         expect(after.downloads).toEqual([]);
+        // Les torrents restent dans Transmission.
+        expect(transmission.removed).toEqual([]);
         expect(transmission.torrents.has('hash1')).toBe(true);
-    });
-
-    it('keeps an arrived draft to fill when its torrent is deleted', async () => {
-        const { downloads, transmission } = service([
-            release('g1', 'Akira T01 FRENCH'),
-        ]);
-        await downloads.search('Akira');
-        await downloads.send('g1', [{ site: 'bedetheque', id: '123' }], null);
-        await writeCbz(ctx.file('_draft/Akira/Akira T01.cbz'));
-        const size = (await stat(ctx.file('_draft/Akira/Akira T01.cbz'))).size;
-        const torrent = transmission.torrents.get('hash1')!;
-        torrent.percentDone = 1;
-        torrent.files = [{ name: 'Akira/Akira T01.cbz', length: size }];
-        const [row] = (await downloads.list()).downloads;
-        expect(row!.state).toBe('arrived');
-        // Torrent supprimé : la ligne porte encore le remplissage.
-        const after = await downloads.remove(row!.id, true);
-        expect(transmission.removed).toEqual([{ hash: 'hash1', files: true }]);
-        expect(after.downloads.map((d) => d.state)).toEqual(['arrived']);
-        expect(
-            (await ctx.files.drafts(ctx.library.id)).find(
-                (d) => d.folder === '_draft/Akira',
-            )?.autoFill,
-        ).toBe(true);
-        // Retirée de la liste : plus suivie.
-        expect((await downloads.remove(row!.id, false)).downloads).toEqual([]);
+        expect(transmission.torrents.has('hash2')).toBe(true);
     });
 
     it('removes a torrent it could not label', async () => {
@@ -520,6 +444,48 @@ describe('send and follow', () => {
         await downloads.send('g1', [], null);
         transmission.torrents.clear();
         expect((await downloads.list()).downloads[0]!.state).toBe('missing');
+    });
+});
+
+describe('availability', () => {
+    it('sums up the torrents of the series only, its editions included', async () => {
+        const { downloads } = service([
+            release('g1', 'Akira T01-T06 FRENCH CBZ', { seeders: 12 }),
+            release('g2', 'Akira Perfect Edition T03 VOSTFR', { seeders: 40 }),
+            release('g3', 'Akiragoshi T01 FRENCH', { seeders: 99 }),
+            release('g4', 'Ajin T01 FRENCH', { seeders: 80 }),
+            release('g5', "L'Akira Integrale FRENCH", { seeders: 2 }),
+        ]);
+        prowlarrQueries = [];
+        expect(await downloads.availability('Akira')).toEqual({
+            count: 3,
+            seeders: 40,
+            french: true,
+            complete: true,
+            maxVolume: 6,
+        });
+        // Nom sans accents, ponctuation, article ni saison ; une recherche
+        // par catégorie des options par défaut.
+        await downloads.availability('Mémoire filante !');
+        await downloads.availability("Attaque des Titans (l')");
+        await downloads.availability('Tower of God - Saison 1');
+        expect(prowlarrQueries).toEqual([
+            'akira',
+            'memoire filante',
+            'attaque des titans',
+            'tower of god',
+        ]);
+    });
+
+    it('finds nothing', async () => {
+        const { downloads } = service([release('g1', 'Gantz T01 FRENCH')]);
+        expect(await downloads.availability('Akira')).toEqual({
+            count: 0,
+            seeders: 0,
+            french: false,
+            complete: false,
+            maxVolume: null,
+        });
     });
 });
 

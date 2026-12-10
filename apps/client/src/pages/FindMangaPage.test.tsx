@@ -70,9 +70,8 @@ const mockServer = (given: Record<string, unknown>) => {
             given['GET /downloads/options'] ?? ORIGINAL_FIND_OPTIONS,
         'GET /downloads/hidden': given['GET /downloads/hidden'] ?? [],
         'GET /downloads/recent': given['GET /downloads/recent'] ?? [],
-        'GET /downloads/seedbox': given['GET /downloads/seedbox'] ?? {
+        'GET /downloads/space': given['GET /downloads/space'] ?? {
             free: null,
-            torrents: [],
         },
     };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -861,70 +860,16 @@ describe('FindMangaPage', () => {
         });
     });
 
-    it('cleans the seedbox of the torrents already brought back', async () => {
-        const now = Date.now();
-        const akira = {
-            hash: 'a'.repeat(40),
-            name: 'Akira',
-            size: GB,
-            ratio: 1.2,
-            doneAt: now - 1000,
-            state: 'published',
-        };
+    it('shows the free space of the seedbox, with no cleaning', async () => {
         mockServer({
-            'GET /downloads/seedbox': {
-                free: 10 * GB,
-                torrents: [
-                    akira,
-                    {
-                        hash: 'b'.repeat(40),
-                        name: 'Gantz',
-                        size: GB,
-                        ratio: 0.1,
-                        doneAt: now,
-                        state: 'draft',
-                    },
-                ],
-            },
-            'POST /downloads/seedbox/clean': { free: 11 * GB, torrents: [] },
+            'GET /downloads/space': { free: 10 * GB },
             'GET /downloads': { enabled: true, error: null, downloads: [] },
         });
         show('/find?tab=sent');
         expect(await screen.findByText('Seedbox : 10 Go libres')).toBeTruthy();
         expect(
-            screen.getByText('2 torrents déjà rapatriés (2 Go)'),
-        ).toBeTruthy();
-        fireEvent.click(
-            screen.getByRole('button', { name: 'Faire le ménage' }),
-        );
-        const dialog = await screen.findByRole('dialog', {
-            name: 'Ménage de la seedbox',
-        });
-        // Ratio atteint : coché ; l'autre non.
-        expect(
-            (
-                within(dialog).getByRole('checkbox', {
-                    name: /^Akira/,
-                }) as HTMLInputElement
-            ).checked,
-        ).toBe(true);
-        expect(
-            (
-                within(dialog).getByRole('checkbox', {
-                    name: /^Gantz/,
-                }) as HTMLInputElement
-            ).checked,
-        ).toBe(false);
-        fireEvent.click(
-            within(dialog).getByRole('button', { name: 'Supprimer 1 (1 Go)' }),
-        );
-        await vi.waitFor(() =>
-            expect(requests.find(([method]) => method === 'POST')?.[2]).toEqual(
-                {
-                    hashes: [akira.hash],
-                },
-            ),
-        );
+            screen.queryByRole('button', { name: 'Faire le ménage' }),
+        ).toBeNull();
     });
 
     it('chooses a sheet, then sends the torrent with it', async () => {
@@ -1033,20 +978,153 @@ describe('FindMangaPage', () => {
         );
         fireEvent.click(
             await screen.findByRole('menuitem', {
-                name: 'Supprimer le torrent…',
+                name: 'Supprimer de Bento',
             }),
-        );
-        const confirm = await screen.findByRole('dialog', {
-            name: 'Supprimer le torrent',
-        });
-        fireEvent.click(
-            within(confirm).getByRole('button', { name: 'Supprimer' }),
         );
         await vi.waitFor(() =>
             expect(screen.queryByText('Torrent 2')).toBeNull(),
         );
-        expect(requests.find(([method]) => method === 'DELETE')?.[1]).toContain(
-            '/downloads/2?torrent=1',
+        const deleted = requests.find(([method]) => method === 'DELETE')?.[1];
+        expect(deleted).toContain('/downloads/2');
+        expect(deleted).not.toContain('torrent=');
+    });
+});
+
+describe('Discover tab', () => {
+    const entry = (title: string, more: Record<string, unknown> = {}) => ({
+        id: title.replace(/ /g, '-'),
+        title,
+        key: title.toLowerCase(),
+        availability: null,
+        ...more,
+    });
+    const VIEW = {
+        fetchedAt: 1,
+        refreshing: false,
+        error: null,
+        checks: { done: 2, remaining: 1, pausedUntil: null },
+        types: [
+            { name: 'Seinen', selected: true, count: 2 },
+            { name: 'Josei', selected: false, count: 5 },
+        ],
+        sections: [
+            {
+                kind: 'popular',
+                title: 'Seinen',
+                inBento: 3,
+                series: [
+                    entry('Akira', {
+                        volumeCount: 6,
+                        availability: {
+                            count: 4,
+                            seeders: 25,
+                            french: true,
+                            complete: true,
+                            maxVolume: 6,
+                            checkedAt: 1,
+                        },
+                    }),
+                    entry('Ajin', {
+                        availability: {
+                            count: 0,
+                            seeders: 0,
+                            french: false,
+                            complete: false,
+                            maxVolume: null,
+                            checkedAt: 1,
+                        },
+                    }),
+                ],
+            },
+            {
+                kind: 'theme',
+                title: 'survivre',
+                inBento: 0,
+                series: [entry('Graineliers', { rating: 16.5, year: 2014 })],
+            },
+        ],
+    };
+
+    it('shows the lists with what the indexers have, and searches a series', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'GET /downloads/search': [],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        expect(await screen.findByText('Akira')).toBeTruthy();
+        expect(
+            screen.getByText(
+                "Séries de Manga-news que Bento n'a pas, cherchées sur les indexeurs une par minute. 2 séries vérifiées, 1 à vérifier.",
+            ),
+        ).toBeTruthy();
+        expect(screen.getByText('3 séries déjà dans Bento')).toBeTruthy();
+        expect(screen.getByText('4 torrents')).toBeTruthy();
+        expect(
+            screen.getByText("VF · complet · jusqu'au T6 · 25 seeders"),
+        ).toBeTruthy();
+        expect(screen.getByText('Introuvable')).toBeTruthy();
+        expect(screen.getByText('À vérifier')).toBeTruthy();
+        expect(screen.getByText('16,5/20 · 2014')).toBeTruthy();
+        expect(screen.getByText('Survivre')).toBeTruthy();
+
+        // Disponibles seulement.
+        fireEvent.click(screen.getByLabelText('Disponibles seulement'));
+        expect(screen.queryByText('Ajin')).toBeNull();
+        expect(screen.queryByText('Graineliers')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Chercher Akira' }));
+        await vi.waitFor(() =>
+            expect(
+                requests.find(([, url]) =>
+                    url.includes('/downloads/search'),
+                )?.[1],
+            ).toMatch(/q=Akira/),
+        );
+    });
+
+    it('hides a series', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'PUT /downloads/hidden': [{ key: 'akira', name: 'Akira' }],
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Masquer Akira' }),
+        );
+        await vi.waitFor(() => expect(screen.queryByText('Akira')).toBeNull());
+        expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+            series: [{ key: 'akira', name: 'Akira' }],
+        });
+    });
+
+    it('chooses the types of the lists', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'PUT /downloads/discover/types': VIEW,
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Types (1)' }),
+        );
+        const josei = await screen.findByRole('checkbox', {
+            name: 'Josei (5)',
+        });
+        expect(
+            (
+                screen.getByRole('checkbox', {
+                    name: 'Seinen (2)',
+                }) as HTMLInputElement
+            ).checked,
+        ).toBe(true);
+        expect((josei as HTMLInputElement).checked).toBe(false);
+        fireEvent.click(josei);
+        await vi.waitFor(() =>
+            expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+                types: ['Seinen', 'Josei'],
+            }),
         );
     });
 });

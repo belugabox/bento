@@ -533,3 +533,21 @@ export const downloads = sqliteTable('downloads', {
     // Remplissage automatique fait dans l'éditeur (une seule fois).
     filledAt: integer('filled_at', { mode: 'timestamp_ms' }),
 });
+
+/**
+ * Séries de « Découvrir » (listes de Manga-news) cherchées sur les
+ * indexeurs : ce qui a été trouvé, par série (clé `seriesNameKey`),
+ * vérifié de nouveau au bout de 14 jours.
+ */
+export const discoverChecks = sqliteTable('discover_checks', {
+    key: text('key').primaryKey(),
+    name: text('name').notNull(),
+    checkedAt: integer('checked_at', { mode: 'timestamp_ms' }).notNull(),
+    result: text('result', { mode: 'json' }).$type<{
+        count: number;
+        seeders: number;
+        french: boolean;
+        complete: boolean;
+        maxVolume: number | null;
+    }>(),
+});
