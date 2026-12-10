@@ -20,6 +20,7 @@ import {
 } from '../metadata/mangaNewsLists';
 import { seriesNameKey } from '../metadata/seriesNames';
 import { parseSources } from '../metadata/sourceLink';
+import { RefusedError } from '../tools/errors';
 import type { Logger } from '../tools/logger';
 import { type Availability, type Downloads, bareSeriesKey } from './downloads';
 
@@ -30,8 +31,14 @@ import { type Availability, type Downloads, bareSeriesKey } from './downloads';
 const LISTS_KEY = 'discoverLists';
 /** Listes relues une fois par jour. */
 const LISTS_MAX_AGE_MS = 24 * 60 * 60_000;
-/** Après un échec, nouvel essai une heure plus tard. */
+/** Une tentative au plus par heure. */
 const LISTS_RETRY_MS = 60 * 60_000;
+/**
+ * Après des échecs (refus de Cloudflare surtout), nouvel essai de plus en
+ * plus tard : 1 h, 3 h, puis 6 h ; remis à zéro par une lecture réussie.
+ * Le contrôle anti-robot n'est jamais contourné.
+ */
+export const LISTS_RETRIES_MS = [1, 3, 6].map((hours) => hours * 60 * 60_000);
 /** Pause entre deux pages de Manga-news. */
 const PAGE_PAUSE_MS = 3_000;
 /** Thèmes de la famille : les plus lus, 5. */
@@ -79,6 +86,8 @@ export type DiscoverView = {
     fetchedAt: number | null;
     refreshing: boolean;
     error: string | null;
+    /** Après un échec : prochain essai de lecture des listes (ms). */
+    retryAt: number | null;
     sections: DiscoverSection[];
     checks: { done: number; remaining: number; pausedUntil: number | null };
     /**
@@ -98,6 +107,7 @@ export class Discovery {
     private checking = false;
     private error: string | null = null;
     private lastAttemptAt = 0;
+    private failures = 0;
     private pausedUntil = 0;
 
     constructor(
@@ -223,9 +233,16 @@ export class Discovery {
                 })
                 .run();
             this.error = null;
+            this.failures = 0;
         } catch (error) {
-            this.error = (error as Error).message;
-            this.logger.warn(`Découvrir, listes : ${this.error}`);
+            this.failures++;
+            this.error =
+                error instanceof RefusedError
+                    ? 'Manga-news refuse pour l’instant (protection anti-robot)'
+                    : (error as Error).message;
+            this.logger.warn(
+                `Découvrir, listes : ${(error as Error).message} (nouvel essai dans ${this.retryDelay() / 3600_000} h)`,
+            );
         } finally {
             this.refreshing = false;
         }
@@ -387,6 +404,7 @@ export class Discovery {
                 fetchedAt: null,
                 refreshing: this.refreshing,
                 error: this.error,
+                retryAt: this.retryAt(),
                 sections: [],
                 checks: { done: 0, remaining: 0, pausedUntil: null },
                 types: [],
@@ -403,6 +421,7 @@ export class Discovery {
             fetchedAt: lists.fetchedAt,
             refreshing: this.refreshing,
             error: this.error,
+            retryAt: this.retryAt(),
             sections: sections.map((section) => ({
                 ...section,
                 series: section.series.map((item) => {
@@ -468,9 +487,21 @@ export class Discovery {
         }
     };
 
+    private retryDelay = () =>
+        this.failures === 0
+            ? LISTS_RETRY_MS
+            : LISTS_RETRIES_MS[
+                  Math.min(this.failures, LISTS_RETRIES_MS.length) - 1
+              ]!;
+
+    private retryAt = () =>
+        this.failures > 0 && !this.refreshing
+            ? this.lastAttemptAt + this.retryDelay()
+            : null;
+
     private isStale = (lists: SavedLists | undefined) =>
         (!lists || this.now() - lists.fetchedAt > LISTS_MAX_AGE_MS) &&
-        this.now() - this.lastAttemptAt > LISTS_RETRY_MS;
+        this.now() - this.lastAttemptAt > this.retryDelay();
 
     /** Listes relues une fois par jour, une série vérifiée par minute. */
     tick = async () => {

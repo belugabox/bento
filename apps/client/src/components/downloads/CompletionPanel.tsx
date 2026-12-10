@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { formatSize, numbersLabel } from '@/components/format';
 import type { ReleaseResult } from '@/services/api';
 
-import { bestCompletion } from './completion';
+import { bestCompletion, volumeSize } from './completion';
 
 /**
  * Compléter une série : les torrents qui comblent ses tomes manquants au
@@ -15,6 +15,7 @@ import { bestCompletion } from './completion';
 export const CompletionPanel = ({
     name,
     missing,
+    averageSize,
     releases,
     isSent,
     onDownload,
@@ -22,6 +23,8 @@ export const CompletionPanel = ({
 }: {
     name: string;
     missing: number[];
+    /** Taille moyenne d'un tome de la série dans Bento (comparer). */
+    averageSize: number | null;
     /** Résultats de la série (ceux qui comblent des tomes manquants). */
     releases: ReleaseResult[];
     isSent: (release: ReleaseResult) => boolean;
@@ -39,6 +42,8 @@ export const CompletionPanel = ({
                         <Text fw={600}>Compléter {name}</Text>
                         <Text size="xs" c="dimmed">
                             Tomes manquants : {numbersLabel(missing)}
+                            {averageSize !== null &&
+                                ` · ${formatSize(averageSize)} par tome en moyenne dans Bento`}
                         </Text>
                     </Stack>
                     <Button
@@ -84,7 +89,16 @@ export const CompletionPanel = ({
                                     >
                                         {isSent(release)
                                             ? 'Envoyé'
-                                            : `comble ${numbersLabel(fills)} · ${formatSize(release.size)} · ${release.seeders} seeders`}
+                                            : [
+                                                  `comble ${numbersLabel(fills)}`,
+                                                  formatSize(release.size),
+                                                  volumeSize(release) !==
+                                                      null &&
+                                                      `~${formatSize(volumeSize(release)!)}/tome`,
+                                                  `${release.seeders} seeders`,
+                                              ]
+                                                  .filter(Boolean)
+                                                  .join(' · ')}
                                     </Text>
                                 </Group>
                             ))}

@@ -135,6 +135,7 @@ describe('FindMangaPage', () => {
                         missing: [],
                         fills: [],
                         count: 2,
+                        averageSize: null,
                         coverUpdatedAt: null,
                         coverVolumeId: null,
                         coverVolumeVersion: null,
@@ -165,6 +166,7 @@ describe('FindMangaPage', () => {
             missing: [],
             fills: [],
             count: 37,
+            averageSize: null,
             coverUpdatedAt: '2026-12-01',
             coverVolumeId: null,
             coverVolumeVersion: null,
@@ -628,6 +630,7 @@ describe('FindMangaPage', () => {
             missing: [12, 15, 37],
             fills,
             count: 34,
+            averageSize: 100 * 1024 ** 2,
             coverUpdatedAt: null,
             coverVolumeId: null,
             coverVolumeVersion: null,
@@ -640,6 +643,7 @@ describe('FindMangaPage', () => {
                     missing: [12, 15, 37],
                     published: 37,
                     count: 34,
+                    averageSize: 100 * 1024 ** 2,
                     status: 'ended',
                     coverUpdatedAt: null,
                     coverVolumeId: null,
@@ -655,6 +659,8 @@ describe('FindMangaPage', () => {
                 }),
                 release('T12', {
                     title: 'Gantz T12',
+                    size: 120 * 1024 ** 2,
+                    volumes: { from: 12, to: 12 },
                     french: true,
                     inBento: inBento([12]),
                 }),
@@ -687,6 +693,15 @@ describe('FindMangaPage', () => {
         ).toMatch(/q=Gantz/);
         expect(
             screen.getByText('Introuvables dans ces résultats : 37'),
+        ).toBeTruthy();
+        // Taille des tomes : ceux de Bento, et ceux de chaque torrent.
+        expect(
+            screen.getByText(
+                'Tomes manquants : 12, 15, 37 · 100 Mo par tome en moyenne dans Bento',
+            ),
+        ).toBeTruthy();
+        expect(
+            screen.getByText('comble 12 · 120 Mo · ~120 Mo/tome · 4 seeders'),
         ).toBeTruthy();
         fireEvent.click(
             screen.getByRole('button', { name: /^Tout télécharger \(2,/ }),
@@ -721,6 +736,7 @@ describe('FindMangaPage', () => {
             missing: [12],
             fills: [12],
             count: 36,
+            averageSize: null,
             coverUpdatedAt: null,
             coverVolumeId: null,
             coverVolumeVersion: null,
@@ -783,6 +799,7 @@ describe('FindMangaPage', () => {
                         missing: [3, 4],
                         fills: [],
                         count: 3,
+                        averageSize: null,
                         coverUpdatedAt: null,
                         coverVolumeId: null,
                         coverVolumeVersion: null,
@@ -833,6 +850,7 @@ describe('FindMangaPage', () => {
                         missing: [],
                         fills: [],
                         count: 2,
+                        averageSize: null,
                         coverUpdatedAt: null,
                         coverVolumeId: null,
                         coverVolumeVersion: null,
@@ -1002,6 +1020,7 @@ describe('Discover tab', () => {
         fetchedAt: 1,
         refreshing: false,
         error: null,
+        retryAt: null,
         checks: { done: 2, remaining: 1, pausedUntil: null },
         types: [
             { name: 'Seinen', selected: true, count: 2 },
@@ -1097,6 +1116,27 @@ describe('Discover tab', () => {
         expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
             series: [{ key: 'akira', name: 'Akira' }],
         });
+    });
+
+    it('says when the lists will be read again after a refusal', async () => {
+        const retryAt = new Date(2026, 11, 10, 15, 10).getTime();
+        mockServer({
+            'GET /downloads/discover': {
+                ...VIEW,
+                fetchedAt: null,
+                sections: [],
+                types: [],
+                error: 'Manga-news refuse pour l’instant (protection anti-robot)',
+                retryAt,
+            },
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        expect(
+            await screen.findByText(
+                'Listes de Manga-news pas encore lues. Manga-news refuse pour l’instant (protection anti-robot) : nouvel essai vers 15:10.',
+            ),
+        ).toBeTruthy();
     });
 
     it('chooses the types of the lists', async () => {

@@ -9,9 +9,11 @@ import {
     CHECK_AGAIN_MS,
     CHECK_PAUSE_MS,
     Discovery,
+    LISTS_RETRIES_MS,
 } from '../src/downloads/discover';
 import type { Availability, Downloads } from '../src/downloads/downloads';
 import type { MangaNews } from '../src/metadata/mangaNews';
+import { refused } from '../src/tools/errors';
 import { authDeps, sessionCookie, setup, silent, writeCbz } from './helpers';
 
 const page = (name: string) =>
@@ -242,6 +244,46 @@ describe('Discovery', () => {
             "Attaque Des Titans (l')",
             "Attaque Des Titans (l')",
         ]);
+    });
+
+    it('tries again later and later when Manga-news refuses', async () => {
+        let refuse = true;
+        const service = new Discovery(
+            ctx.db,
+            {
+                page: async (path: string) => {
+                    asked.push(path);
+                    if (refuse) throw refused('Manga-news refuse la requête');
+                    return SITE[path as keyof typeof SITE];
+                },
+            } as unknown as MangaNews,
+            fakeDownloads(),
+            silent,
+            { pagePauseMs: 0, now: () => now },
+        );
+        await service.tick();
+        expect(service.view()).toMatchObject({
+            fetchedAt: null,
+            error: 'Manga-news refuse pour l’instant (protection anti-robot)',
+            retryAt: now + LISTS_RETRIES_MS[0]!,
+        });
+        // Pas avant l'heure.
+        now += LISTS_RETRIES_MS[0]! - 1;
+        await service.tick();
+        expect(asked).toHaveLength(1);
+        now += 2;
+        await service.tick();
+        expect(asked).toHaveLength(2);
+        expect(service.view().retryAt).toBe(now + LISTS_RETRIES_MS[1]!);
+        // Une lecture réussie : plus d'erreur.
+        refuse = false;
+        now += LISTS_RETRIES_MS[1]! + 1;
+        await service.tick();
+        expect(service.view()).toMatchObject({
+            fetchedAt: now,
+            error: null,
+            retryAt: null,
+        });
     });
 
     it('keeps the previous lists when Manga-news fails', async () => {

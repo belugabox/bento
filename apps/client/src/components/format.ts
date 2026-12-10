@@ -86,14 +86,21 @@ export const missingVolumesLabel = ({
     published,
     others,
     missing,
+    manual = null,
 }: {
     published: PublishedCount | null;
     others: PublishedCount[];
     missing: number[];
+    manual?: number | null;
 }) => {
-    const sources = published
+    const first =
+        manual !== null
+            ? `${manual} parus, nombre saisi`
+            : published &&
+              `${published.count} parus d’après ${SOURCE_LABELS[published.site]}`;
+    const sources = first
         ? ` (${[
-              `${published.count} parus d’après ${SOURCE_LABELS[published.site]}`,
+              first,
               ...others.map((o) => `${SOURCE_LABELS[o.site]} : ${o.count}`),
           ].join(' ; ')})`
         : '';
@@ -107,13 +114,20 @@ export const missingVolumesLabel = ({
 export const publishedLabel = ({
     published,
     others,
+    manual = null,
 }: {
     published: PublishedCount | null;
     others: PublishedCount[];
-}) =>
-    published
-        ? [
-              `${published.count} tome${published.count > 1 ? 's' : ''} parus d’après ${SOURCE_LABELS[published.site]}`,
-              ...others.map((o) => `${SOURCE_LABELS[o.site]} : ${o.count}`),
-          ].join(' ; ')
-        : '';
+    manual?: number | null;
+}) => {
+    const count = manual ?? published?.count;
+    if (count === undefined) return '';
+    return [
+        `${count} tome${count > 1 ? 's' : ''} parus${
+            manual !== null
+                ? ', nombre saisi'
+                : ` d’après ${SOURCE_LABELS[published!.site]}`
+        }`,
+        ...others.map((o) => `${SOURCE_LABELS[o.site]} : ${o.count}`),
+    ].join(' ; ');
+};

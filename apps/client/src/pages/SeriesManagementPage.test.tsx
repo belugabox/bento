@@ -50,6 +50,7 @@ const managed = (
         others: [] as unknown[],
         missing: [] as number[],
         chosen: null as string | null,
+        manual: null as number | null,
     },
     ...changes,
 });
@@ -393,6 +394,7 @@ describe('SeriesManagementPage', () => {
                 others: [{ site: 'manga-news', count: 3 }],
                 missing: [],
                 chosen: null,
+                manual: null,
             },
         };
         show();
@@ -416,8 +418,35 @@ describe('SeriesManagementPage', () => {
         await vi.waitFor(() =>
             expect(requests).toContainEqual([
                 'PUT',
-                '/api/manage/series/1/volume-count-site',
-                { site: 'manga-news' },
+                '/api/manage/series/1/volume-count',
+                { site: 'manga-news', count: null },
+            ]),
+        );
+
+        // Nombre saisi (Ping Pong : Bedetheque mêle tomes et intégrales).
+        fireEvent.click(
+            within(spirale).getByRole('button', {
+                name: 'Fiche qui donne le nombre de tomes',
+            }),
+        );
+        fireEvent.click(
+            await screen.findByRole('menuitem', { name: 'Saisir le nombre…' }),
+        );
+        const dialog = await screen.findByRole('dialog', {
+            name: 'Tomes parus : Spirale',
+        });
+        fireEvent.change(
+            within(dialog).getByLabelText('Nombre de tomes parus'),
+            { target: { value: '5' } },
+        );
+        fireEvent.click(
+            within(dialog).getByRole('button', { name: 'Enregistrer' }),
+        );
+        await vi.waitFor(() =>
+            expect(requests).toContainEqual([
+                'PUT',
+                '/api/manage/series/1/volume-count',
+                { site: null, count: 5 },
             ]),
         );
     });

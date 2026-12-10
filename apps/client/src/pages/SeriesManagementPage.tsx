@@ -9,6 +9,8 @@ import {
     Image,
     Indicator,
     Menu,
+    Modal,
+    NumberInput,
     Paper,
     Popover,
     Select,
@@ -59,7 +61,7 @@ import {
     seriesCoverUrl,
     setSeriesClassification,
     setSeriesStatus,
-    setVolumeCountSite,
+    setVolumeCount,
 } from '@/services/api';
 import { UserContext } from '@/services/auth';
 import { useQuery } from '@/services/useQuery';
@@ -251,17 +253,32 @@ const VolumesCountLine = ({
 }) => {
     // Prowlarr et Transmission configurés : chercher les tomes manquants.
     const canDownload = !!useContext(UserContext)?.canDownload;
-    const counts = status.published ? [status.published, ...status.others] : [];
-    const choosable = counts.length > 1 || status.chosen !== null;
+    const [typing, setTyping] = useState(false);
+    const [typed, setTyped] = useState<string | number>('');
+    const counts = status.published
+        ? [status.published, ...status.others]
+        : status.others;
+    const manual = status.manual;
+    const choosable =
+        counts.length > 1 ||
+        status.chosen !== null ||
+        manual !== null ||
+        status.missing.length > 0;
     if (status.missing.length === 0 && !choosable) return null;
-    const choose = async (site: 'manga-news' | 'bedetheque' | null) => {
+    const choose = async (value: {
+        site: 'manga-news' | 'bedetheque' | null;
+        count: number | null;
+    }) => {
         try {
-            await setVolumeCountSite(seriesId, site);
+            await setVolumeCount(seriesId, value);
             onChanged();
         } catch (e) {
             notifications.show({ color: 'red', message: (e as Error).message });
         }
     };
+    const typedCount = typeof typed === 'number' ? typed : null;
+    const check = (on: boolean) =>
+        on ? <IconCheck size={14} /> : <span style={{ width: 14 }} />;
     return (
         <Group gap={6} wrap="nowrap" align="flex-start">
             <Text
@@ -299,35 +316,92 @@ const VolumesCountLine = ({
                     <Menu.Dropdown>
                         <Menu.Label>Nombre de tomes parus</Menu.Label>
                         <Menu.Item
-                            leftSection={
-                                status.chosen === null ? (
-                                    <IconCheck size={14} />
-                                ) : (
-                                    <span style={{ width: 14 }} />
-                                )
+                            leftSection={check(
+                                status.chosen === null && manual === null,
+                            )}
+                            onClick={() =>
+                                void choose({ site: null, count: null })
                             }
-                            onClick={() => void choose(null)}
                         >
                             Automatique (la plus proche)
                         </Menu.Item>
                         {counts.map((count) => (
                             <Menu.Item
                                 key={count.site}
-                                leftSection={
-                                    status.chosen === count.site ? (
-                                        <IconCheck size={14} />
-                                    ) : (
-                                        <span style={{ width: 14 }} />
-                                    )
+                                leftSection={check(
+                                    manual === null &&
+                                        status.chosen === count.site,
+                                )}
+                                onClick={() =>
+                                    void choose({
+                                        site: count.site,
+                                        count: null,
+                                    })
                                 }
-                                onClick={() => void choose(count.site)}
                             >
                                 {SOURCE_LABELS[count.site]} : {count.count}
                             </Menu.Item>
                         ))}
+                        <Menu.Item
+                            leftSection={check(manual !== null)}
+                            onClick={() => {
+                                setTyped(manual ?? '');
+                                setTyping(true);
+                            }}
+                        >
+                            {manual !== null
+                                ? `Nombre saisi : ${manual}`
+                                : 'Saisir le nombre…'}
+                        </Menu.Item>
                     </Menu.Dropdown>
                 </Menu>
             )}
+            <Modal
+                opened={typing}
+                onClose={() => setTyping(false)}
+                title={`Tomes parus : ${name}`}
+                size="sm"
+            >
+                <form
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (typedCount === null) return;
+                        setTyping(false);
+                        void choose({ site: null, count: typedCount });
+                    }}
+                >
+                    <Stack>
+                        <Text size="sm" c="dimmed">
+                            Pour une fiche qui mêle tomes et intégrales : ce
+                            nombre remplace celui des fiches.
+                        </Text>
+                        <NumberInput
+                            label="Nombre de tomes parus"
+                            value={typed}
+                            onChange={setTyped}
+                            min={1}
+                            max={500}
+                            allowDecimal={false}
+                            allowNegative={false}
+                            data-autofocus
+                        />
+                        <Group justify="flex-end">
+                            <Button
+                                variant="default"
+                                onClick={() => setTyping(false)}
+                            >
+                                Annuler
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={typedCount === null}
+                            >
+                                Enregistrer
+                            </Button>
+                        </Group>
+                    </Stack>
+                </form>
+            </Modal>
         </Group>
     );
 };

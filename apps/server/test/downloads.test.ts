@@ -2,6 +2,7 @@ import { stat, unlink, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApi } from '../src/api';
+import { volumes } from '../src/db/schema';
 import { Downloads } from '../src/downloads/downloads';
 import type {
     Prowlarr,
@@ -228,7 +229,17 @@ describe('results', () => {
             release('j', 'Akira T01'),
         ]);
         const [result, ...others] = await downloads.search('Gantz');
+        const sizes = ctx.db
+            .select({ size: volumes.size })
+            .from(volumes)
+            .all()
+            .map((v) => v.size);
+        const average = Math.round(
+            sizes.reduce((sum, size) => sum + size, 0) / sizes.length,
+        );
         expect(result!.inBento).toMatchObject({
+            // Taille moyenne d'un tome de la série dans Bento (comparer).
+            averageSize: average,
             have: [1, 2, 5],
             adds: [3, 4, 6],
             missing: [3, 4],
@@ -237,7 +248,13 @@ describe('results', () => {
         });
         // Séries à compléter, comme la page Séries.
         expect(downloads.toComplete()).toMatchObject([
-            { name: 'Gantz', missing: [3, 4], published: null, count: 3 },
+            {
+                name: 'Gantz',
+                missing: [3, 4],
+                published: null,
+                count: 3,
+                averageSize: average,
+            },
         ]);
         expect(result!.tags).toEqual(['Numérique', '1600×2500', 'CBZ']);
         // Apporte-t-il quelque chose ? Non, on ne sait pas, oui (hors Bento).

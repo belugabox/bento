@@ -52,6 +52,14 @@ describe('volume numbers', () => {
                 missing: [1, 2],
             }),
         ).toBe('Tomes manquants : 1, 2');
+        expect(
+            missingVolumesLabel({
+                published: null,
+                others: [{ site: 'bedetheque', count: 7 }],
+                missing: [5],
+                manual: 5,
+            }),
+        ).toBe('Tome manquant : 5 (5 parus, nombre saisi ; Bedetheque : 7)');
     });
 });
 
@@ -64,5 +72,12 @@ describe('published volumes', () => {
             }),
         ).toBe('18 tomes parus d’après Bedetheque ; Manga-news : 37');
         expect(publishedLabel({ published: null, others: [] })).toBe('');
+        expect(
+            publishedLabel({
+                published: null,
+                others: [{ site: 'bedetheque', count: 7 }],
+                manual: 5,
+            }),
+        ).toBe('5 tomes parus, nombre saisi ; Bedetheque : 7');
     });
 });

@@ -114,6 +114,9 @@ export const series = sqliteTable(
         volumeCountSite: text('volume_count_site', {
             enum: ['manga-news', 'bedetheque'],
         }),
+        // Nombre de tomes parus saisi par l'admin (une fiche qui mêle tomes
+        // et intégrales : Ping Pong sur Bedetheque) ; prime sur les fiches.
+        publishedCount: integer('published_count'),
         writer: text('writer'),
         publisher: text('publisher'),
         createdAt: integer('created_at', { mode: 'timestamp' })
