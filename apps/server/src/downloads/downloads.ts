@@ -1005,18 +1005,13 @@ export class Downloads {
     };
 
     /**
-     * Retire de la liste ; avec `torrent`, supprime aussi le torrent et ses
-     * fichiers de la seedbox (le brouillon déjà rapatrié reste).
+     * Supprime de Bento seulement : plus suivi, ni rempli à l'ouverture. Le
+     * torrent reste dans Transmission (beluga-box le garde en partage) ;
+     * seul « Faire le ménage » le supprime de la seedbox.
      */
-    remove = async (id: number, torrent: boolean) => {
-        const row = this.row(id);
-        if (torrent) {
-            await this.transmission.remove(row.hash, true);
-            this.dropUnlessWaiting(eq(downloads.id, id));
-        } else {
-            // « Retirer de la liste » : plus suivi, ni rempli à l'ouverture.
-            this.db.delete(downloads).where(eq(downloads.id, id)).run();
-        }
+    remove = async (id: number) => {
+        this.row(id);
+        this.db.delete(downloads).where(eq(downloads.id, id)).run();
         return this.list();
     };
 

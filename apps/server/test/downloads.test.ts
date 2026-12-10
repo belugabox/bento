@@ -446,7 +446,7 @@ describe('send and follow', () => {
         expect((await downloads.list()).downloads).toHaveLength(0);
     });
 
-    it('pauses, resumes, forgets or removes a torrent with its files', async () => {
+    it('pauses, resumes, and removes from Bento only', async () => {
         const { downloads, transmission } = service([
             release('g1', 'Gantz T03'),
             release('g2', 'Gantz T04'),
@@ -461,15 +461,16 @@ describe('send and follow', () => {
         expect((await downloads.resume(first!.id)).downloads[1]!.state).toBe(
             'downloading',
         );
-        await downloads.remove(first!.id, false);
-        expect(transmission.removed).toEqual([]);
-        const after = await downloads.remove(second!.id, true);
-        expect(transmission.removed).toEqual([{ hash: 'hash2', files: true }]);
+        await downloads.remove(first!.id);
+        const after = await downloads.remove(second!.id);
         expect(after.downloads).toEqual([]);
+        // Les torrents restent dans Transmission.
+        expect(transmission.removed).toEqual([]);
         expect(transmission.torrents.has('hash1')).toBe(true);
+        expect(transmission.torrents.has('hash2')).toBe(true);
     });
 
-    it('keeps an arrived draft to fill when its torrent is deleted', async () => {
+    it('keeps an arrived draft to fill when its torrent is cleaned from the seedbox', async () => {
         const { downloads, transmission } = service([
             release('g1', 'Akira T01 FRENCH'),
         ]);
@@ -482,17 +483,19 @@ describe('send and follow', () => {
         torrent.files = [{ name: 'Akira/Akira T01.cbz', length: size }];
         const [row] = (await downloads.list()).downloads;
         expect(row!.state).toBe('arrived');
-        // Torrent supprimé : la ligne porte encore le remplissage.
-        const after = await downloads.remove(row!.id, true);
+        // Torrent supprimé de la seedbox : la ligne porte encore le
+        // remplissage.
+        await downloads.cleanSeedbox(['hash1']);
         expect(transmission.removed).toEqual([{ hash: 'hash1', files: true }]);
+        const after = await downloads.list();
         expect(after.downloads.map((d) => d.state)).toEqual(['arrived']);
         expect(
             (await ctx.files.drafts(ctx.library.id)).find(
                 (d) => d.folder === '_draft/Akira',
             )?.autoFill,
         ).toBe(true);
-        // Retirée de la liste : plus suivie.
-        expect((await downloads.remove(row!.id, false)).downloads).toEqual([]);
+        // Supprimée de Bento : plus suivie.
+        expect((await downloads.remove(row!.id)).downloads).toEqual([]);
     });
 
     it('removes a torrent it could not label', async () => {

@@ -1033,21 +1033,15 @@ describe('FindMangaPage', () => {
         );
         fireEvent.click(
             await screen.findByRole('menuitem', {
-                name: 'Supprimer le torrent…',
+                name: 'Supprimer de Bento',
             }),
-        );
-        const confirm = await screen.findByRole('dialog', {
-            name: 'Supprimer le torrent',
-        });
-        fireEvent.click(
-            within(confirm).getByRole('button', { name: 'Supprimer' }),
         );
         await vi.waitFor(() =>
             expect(screen.queryByText('Torrent 2')).toBeNull(),
         );
-        expect(requests.find(([method]) => method === 'DELETE')?.[1]).toContain(
-            '/downloads/2?torrent=1',
-        );
+        const deleted = requests.find(([method]) => method === 'DELETE')?.[1];
+        expect(deleted).toContain('/downloads/2');
+        expect(deleted).not.toContain('torrent=');
     });
 });
 

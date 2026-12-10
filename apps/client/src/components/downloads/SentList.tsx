@@ -6,7 +6,6 @@ import {
     Button,
     Group,
     Menu,
-    Modal,
     Paper,
     Progress,
     Stack,
@@ -18,7 +17,6 @@ import {
     IconPlayerPause,
     IconPlayerPlay,
     IconTrash,
-    IconX,
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -76,7 +74,6 @@ export const SentList = ({
     error: string | null;
     onChange: (downloads: Download[]) => void;
 }) => {
-    const [deleting, setDeleting] = useState<Download | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -178,28 +175,17 @@ export const SentList = ({
                                             </Menu.Item>
                                         )}
                                         <Menu.Item
-                                            leftSection={<IconX size={16} />}
-                                            onClick={() =>
-                                                void act(() =>
-                                                    deleteDownload(
-                                                        download.id,
-                                                        false,
-                                                    ),
-                                                )
-                                            }
-                                        >
-                                            Retirer de la liste
-                                        </Menu.Item>
-                                        <Menu.Item
                                             color="red"
                                             leftSection={
                                                 <IconTrash size={16} />
                                             }
                                             onClick={() =>
-                                                setDeleting(download)
+                                                void act(() =>
+                                                    deleteDownload(download.id),
+                                                )
                                             }
                                         >
-                                            Supprimer le torrent…
+                                            Supprimer de Bento
                                         </Menu.Item>
                                     </Menu.Dropdown>
                                 </Menu>
@@ -256,42 +242,6 @@ export const SentList = ({
                     </Paper>
                 );
             })}
-            <Modal
-                opened={!!deleting}
-                onClose={() => setDeleting(null)}
-                title="Supprimer le torrent"
-            >
-                <Stack>
-                    <Text size="sm">
-                        « {deleting?.name} » sera supprimé de Transmission, avec
-                        ses fichiers sur la seedbox. Un brouillon déjà rapatrié
-                        reste dans Bento.
-                    </Text>
-                    <Group justify="flex-end">
-                        <Button
-                            variant="default"
-                            onClick={() => setDeleting(null)}
-                        >
-                            Annuler
-                        </Button>
-                        <Button
-                            color="red"
-                            loading={busy}
-                            onClick={() => {
-                                const target = deleting;
-                                setDeleting(null);
-                                if (target) {
-                                    void act(() =>
-                                        deleteDownload(target.id, true),
-                                    );
-                                }
-                            }}
-                        >
-                            Supprimer
-                        </Button>
-                    </Group>
-                </Stack>
-            </Modal>
         </Stack>
     );
 };

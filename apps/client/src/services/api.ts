@@ -471,12 +471,11 @@ export const pauseDownload = (downloadId: number) =>
     json(api.downloads[':id'].pause.$post(id(downloadId)));
 export const resumeDownload = (downloadId: number) =>
     json(api.downloads[':id'].resume.$post(id(downloadId)));
-/** Retire de la liste ; avec `torrent`, le supprime aussi de la seedbox. */
-export const deleteDownload = (downloadId: number, torrent: boolean) =>
+/** Supprime de Bento seulement (le torrent reste dans Transmission). */
+export const deleteDownload = (downloadId: number) =>
     json(
         api.downloads[':id'].$delete({
             ...id(downloadId),
-            query: { torrent: torrent ? '1' : '0' },
         }),
     );
 /** Brouillon téléchargé rempli dans l'éditeur : il ne l'est plus ensuite. */

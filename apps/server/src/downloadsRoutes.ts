@@ -247,17 +247,8 @@ export const createDownloadsRoutes = (
                 '/:id',
                 requireAdmin,
                 zValidator('param', idParam),
-                zValidator(
-                    'query',
-                    z.object({ torrent: z.enum(['0', '1']).optional() }),
-                ),
                 async (c) =>
-                    c.json(
-                        await service().remove(
-                            c.req.valid('param').id,
-                            c.req.valid('query').torrent === '1',
-                        ),
-                    ),
+                    c.json(await service().remove(c.req.valid('param').id)),
             )
     );
 };
