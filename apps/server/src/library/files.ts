@@ -93,6 +93,8 @@ export type FileInfo = {
     converting?: boolean;
     // Déballage : part faite, de 0 à 1.
     unpacked?: number;
+    // Date du fichier (ms) : son arrivée, pour un brouillon.
+    modifiedAt: number;
     // Emplacement d'après le ComicInfo ; null sans série ou sans numéro.
     publicationPath: string | null;
 };
@@ -211,7 +213,13 @@ export class LibraryFiles {
         });
         const key = `${stats.size}:${stats.mtimeMs}`;
         const cached = this.cache.get(fullPath);
-        if (cached?.key === key) return { ...cached.info, size: stats.size };
+        if (cached?.key === key) {
+            return {
+                ...cached.info,
+                size: stats.size,
+                modifiedAt: stats.mtimeMs,
+            };
+        }
 
         let info: Pick<FileInfo, 'pageCount' | 'comicInfo' | 'error'>;
         try {
@@ -237,7 +245,7 @@ export class LibraryFiles {
         }
         // Une archive illisible est réessayée à chaque lecture.
         if (!info.error) this.cache.set(fullPath, { key, info });
-        return { ...info, size: stats.size };
+        return { ...info, size: stats.size, modifiedAt: stats.mtimeMs };
     };
 
     /**
@@ -272,11 +280,15 @@ export class LibraryFiles {
             draft: isDraft(relative),
         };
         if (this.pdfConverting.has(fullPath)) {
-            const { size } = await stat(fullPath).catch(() => ({ size: 0 }));
+            const { size, mtimeMs } = await stat(fullPath).catch(() => ({
+                size: 0,
+                mtimeMs: 0,
+            }));
             const unpacking = this.unpacking.get(fullPath);
             return {
                 ...base,
                 size,
+                modifiedAt: mtimeMs,
                 pageCount: 0,
                 comicInfo: {},
                 error: !this.unpacking.has(fullPath)
@@ -294,10 +306,11 @@ export class LibraryFiles {
             };
         }
         if (conversion) {
-            const { size } = await stat(fullPath);
+            const { size, mtimeMs } = await stat(fullPath);
             return {
                 ...base,
                 size,
+                modifiedAt: mtimeMs,
                 pageCount: 0,
                 comicInfo: {},
                 error: conversion.unpack

@@ -992,6 +992,9 @@ describe('MetadataEditor', () => {
                             StoryArc: `Part ${i + 1}`,
                         },
                         cover: null,
+                        size: 30 * 1024 * 1024,
+                        pageCount: 10,
+                        modifiedAt: new Date(2026, 11, 11, 11, 19).getTime(),
                     }))}
                     onChanged={() => {}}
                 />
@@ -1003,10 +1006,24 @@ describe('MetadataEditor', () => {
         expect(file.textContent).toBe('(Part 2) - Or T01 (2016)');
         fireEvent.click(file);
         expect(await screen.findByText(names[1]!)).toBeTruthy();
+        // Chaque ligne : son libellé, puis la valeur.
+        const line = (label: string) =>
+            [...document.querySelectorAll('p')]
+                .map((p) => p.textContent ?? '')
+                .find((text) => text.startsWith(`${label} :`));
+        expect(line('Deviendra')).toBe(
+            'Deviendra : Pokémon/Pokémon - Part 2 #01.cbz',
+        );
+        expect(line('Taille')).toBe(
+            'Taille : 30 Mo · 10 pages (3 Mo par page)',
+        );
+        expect(line('Fichier du')).toMatch(/^Fichier du : 11 déc\. 2026/);
+        expect(line('Dossier')).toBe('Dossier : _draft/P');
+        expect(line('Lu dans le nom')).toMatch(/tome 1 · 2016$/);
+        expect(line('ComicInfo')).toBe('ComicInfo : présent dans le fichier');
         expect(
-            screen.getByText('Deviendra : Pokémon/Pokémon - Part 2 #01.cbz'),
+            screen.getByRole('button', { name: 'Copier le nom' }),
         ).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Copier' })).toBeTruthy();
     });
 
     it('requires a format, and keeps the exact age in Bento', async () => {

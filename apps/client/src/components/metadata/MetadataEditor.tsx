@@ -56,6 +56,7 @@ import {
     classify,
     groupSortKey,
     parsePeriod,
+    parseVolumeFileName,
     periodText,
     publicationPathOf,
     sourceUrl,
@@ -154,6 +155,8 @@ export type EditorVolume = EditableVolume & {
     pageCount?: number;
     /** Taille du fichier, en octets (taille totale de la série). */
     size?: number;
+    /** Date du fichier (ms). */
+    modifiedAt?: number;
 };
 
 type Report = { color: string; lines: string[] };
@@ -300,62 +303,170 @@ const FIELD_COLUMNS = [
  * copier.
  */
 const FileName = ({
-    name,
+    volume,
     short,
     target,
+    replaces,
+    skipped,
 }: {
-    name: string;
+    volume: EditorVolume;
     short: string;
     /** Emplacement après publication (chemin complet). */
     target?: string;
-}) => (
-    <Popover position="bottom-start" withArrow shadow="md" width={320}>
-        <Popover.Target>
-            <UnstyledButton
-                aria-label={`Nom du fichier : ${name}`}
-                style={{ display: 'block', maxWidth: '100%' }}
-            >
-                <Text size="sm" truncate="end">
-                    {short}
-                </Text>
-            </UnstyledButton>
-        </Popover.Target>
-        <Popover.Dropdown>
-            <Stack gap="xs">
-                <Text size="xs" style={{ wordBreak: 'break-all' }}>
-                    {name}
-                </Text>
-                {target && target !== name && (
-                    <Text
-                        size="xs"
-                        c="dimmed"
-                        style={{ wordBreak: 'break-all' }}
-                    >
-                        Deviendra : {target}
+    /** Tome publié que la publication remplacerait. */
+    replaces?: string;
+    skipped: boolean;
+}) => {
+    const { name } = volume;
+    const folder = volume.path.includes('/')
+        ? volume.path.slice(0, volume.path.lastIndexOf('/'))
+        : null;
+    const fromName = fileNameLabel(name);
+    const hasComicInfo = Object.keys(volume.comicInfo).length > 0;
+    const pages = volume.pageCount ?? 0;
+    const lines: [string, string][] = [
+        ...(volume.size
+            ? [
+                  [
+                      'Taille',
+                      formatSize(volume.size) +
+                          (pages
+                              ? ` · ${pages} pages (${formatSize(volume.size / pages)} par page)`
+                              : ''),
+                  ] as [string, string],
+              ]
+            : []),
+        ...(volume.modifiedAt
+            ? [
+                  ['Fichier du', FILE_DATE.format(volume.modifiedAt)] as [
+                      string,
+                      string,
+                  ],
+              ]
+            : []),
+        ...(folder ? [['Dossier', folder] as [string, string]] : []),
+        ['Lu dans le nom', fromName ?? 'ni numéro ni année'],
+        [
+            'ComicInfo',
+            hasComicInfo
+                ? 'présent dans le fichier'
+                : 'absent : rien d’enregistré pour l’instant',
+        ],
+        ...(replaces ? [['Remplacera', replaces] as [string, string]] : []),
+        ...(skipped
+            ? [['Publication', 'ne sera pas publié'] as [string, string]]
+            : []),
+    ];
+    return (
+        <Popover position="bottom-start" withArrow shadow="md" width={360}>
+            <Popover.Target>
+                <UnstyledButton
+                    aria-label={`Nom du fichier : ${name}`}
+                    style={{ display: 'block', maxWidth: '100%' }}
+                >
+                    <Text size="sm" truncate="end">
+                        {short}
                     </Text>
-                )}
-                <CopyButton value={name}>
-                    {({ copied, copy }) => (
-                        <Button
-                            size="compact-xs"
-                            variant="light"
-                            leftSection={
-                                copied ? (
-                                    <IconCheck size={12} />
-                                ) : (
-                                    <IconCopy size={12} />
-                                )
-                            }
-                            onClick={copy}
+                </UnstyledButton>
+            </Popover.Target>
+            <Popover.Dropdown>
+                <Stack gap="xs">
+                    <Group gap="sm" align="flex-start" wrap="nowrap">
+                        {volume.cover && (
+                            <Image
+                                src={volume.cover}
+                                w={64}
+                                h={96}
+                                fit="cover"
+                                radius="xs"
+                                alt=""
+                                style={{ flexShrink: 0 }}
+                            />
+                        )}
+                        <Text
+                            size="xs"
+                            fw={500}
+                            style={{ wordBreak: 'break-all' }}
                         >
-                            {copied ? 'Copié' : 'Copier'}
-                        </Button>
+                            {name}
+                        </Text>
+                    </Group>
+                    {target && target !== volume.path && (
+                        <Text size="xs" style={{ wordBreak: 'break-all' }}>
+                            <Text span size="xs" c="dimmed">
+                                Deviendra :{' '}
+                            </Text>
+                            {target}
+                        </Text>
                     )}
-                </CopyButton>
-            </Stack>
-        </Popover.Dropdown>
-    </Popover>
-);
+                    <Stack gap={2}>
+                        {lines.map(([label, value]) => (
+                            <Text
+                                key={label}
+                                size="xs"
+                                style={{ wordBreak: 'break-word' }}
+                            >
+                                <Text span size="xs" c="dimmed">
+                                    {label} :{' '}
+                                </Text>
+                                {value}
+                            </Text>
+                        ))}
+                        {volume.error && (
+                            <Text size="xs" c="red">
+                                {volume.error}
+                            </Text>
+                        )}
+                    </Stack>
+                    <CopyButton value={name}>
+                        {({ copied, copy }) => (
+                            <Button
+                                size="compact-xs"
+                                variant="light"
+                                leftSection={
+                                    copied ? (
+                                        <IconCheck size={12} />
+                                    ) : (
+                                        <IconCopy size={12} />
+                                    )
+                                }
+                                onClick={copy}
+                            >
+                                {copied ? 'Copié' : 'Copier le nom'}
+                            </Button>
+                        )}
+                    </CopyButton>
+                </Stack>
+            </Popover.Dropdown>
+        </Popover>
+    );
+};
+
+/** Date d'un fichier : « 11 déc. 2026, 11:19 ». */
+const FILE_DATE = new Intl.DateTimeFormat('fr-FR', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+});
+
+/**
+ * Ce que le nom du fichier donne (« Gantz · tome 12 · 2019 ») ; null s'il
+ * n'y a ni numéro ni année.
+ */
+const fileNameLabel = (name: string) => {
+    const parsed = parseVolumeFileName(name.replace(/\.[^.]+$/, ''));
+    if (!parsed.number && !parsed.year) return null;
+    return [
+        parsed.series,
+        parsed.group,
+        parsed.number &&
+            (parsed.kind && parsed.kind !== 'volume'
+                ? `${VOLUME_KIND_LABELS[parsed.kind].toLowerCase()} ${parsed.number}`
+                : `tome ${parsed.number}`),
+        parsed.year,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+};
 
 export const MetadataEditor = ({
     libraryId,
@@ -1884,8 +1995,12 @@ export const MetadataEditor = ({
                                             }}
                                         >
                                             <FileName
-                                                name={volume.name}
+                                                volume={volume}
                                                 target={target ?? undefined}
+                                                replaces={replaced.get(
+                                                    volume.path,
+                                                )}
+                                                skipped={isSkipped}
                                                 short={
                                                     shortNames.get(
                                                         volume.path,

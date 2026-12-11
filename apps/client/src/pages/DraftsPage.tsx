@@ -514,6 +514,7 @@ export const DraftsPage = () => {
                                             error: file.error,
                                             pageCount: file.pageCount,
                                             size: file.size,
+                                            modifiedAt: file.modifiedAt,
                                             cover: file.error
                                                 ? null
                                                 : fileCoverUrl(
