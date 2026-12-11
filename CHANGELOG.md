@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.0](https://github.com/belugabox/bento/compare/v1.4.1...v1.5.0) (2026-12-11)
+
+
+### Nouveautés
+
+* **drafts:** leave chosen volumes out of a draft's publication ([c7e6553](https://github.com/belugabox/bento/commit/c7e65536caa174b1c5915af787fdd84f5780dfbf))
+* **drafts:** tell more about a volume when its file name is tapped ([0fafd91](https://github.com/belugabox/bento/commit/0fafd919d599933dbeb6bfa166fb731d2e18040c))
+* **drafts:** unpack archives of archives, and sort the volumes of the editor ([48ecb3c](https://github.com/belugabox/bento/commit/48ecb3ca424abe128d39b9c354faac04c3c1a47c))
+* **drafts:** volumes not to publish, archives of archives, sorting and file details ([00ef45f](https://github.com/belugabox/bento/commit/00ef45faec8f4bd458962c07f6f67eaf27b34ffd))
+
+
+### Corrections
+
+* **drafts:** read the number and title of « 1. Title (Chp1-15) » file names ([2e8bb17](https://github.com/belugabox/bento/commit/2e8bb17dd9396b577038d05806e7a2496f13fce8))
+
 ## [1.4.1](https://github.com/belugabox/bento/compare/v1.4.0...v1.4.1) (2026-12-10)
 
 
