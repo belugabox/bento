@@ -18,6 +18,11 @@ export type VolumeFileName = {
      * lui.
      */
     group?: string;
+    /**
+     * Titre du tome, d'un nom qui commence par son numéro (« 1. La Preuve
+     * de Valeur (Chp1-15) » : « La Preuve de Valeur »).
+     */
+    title?: string;
 };
 
 // « (Part 1) - Rouge, Bleu et Jaune », « - Saison 6 - The Fighting »,
@@ -33,6 +38,11 @@ const NUMBER =
 // Intégrales : « INT01 », « Intégrale 2 » (pas « Intégrale 10 tomes »).
 const SPECIAL =
     /(?:^|[\s._\-[(])(hs|sp|int|int[ée]grale|hors[\s-]?s[ée]ries?|sp[ée]cial)[\s.\-]*(\d{1,3}(?:\.\d+)?)(?=$|[\s._\-\])])(?!\s*tomes?\b)/i;
+// Numéro en tête, puis le titre : « 1. La Preuve de Valeur », « 03 - Titre ».
+const LEADING = /^(\d{1,3})\s*[.\-–_)]\s+(.+)$/;
+// Ce qui suit le titre entre parenthèses ou crochets (« (Chp1-15) »).
+const TRAILING_TAGS = /(?:\s*(?:\([^)]*\)|\[[^\]]*\]))+\s*$/;
+
 // Année seule entre crochets ou parenthèses : « (2021) », « [2020] ».
 // « [Digital-1920] » n'est pas une année.
 const YEAR = /[[(]((?:19|20)\d{2})[\])]/;
@@ -41,6 +51,15 @@ export const parseVolumeFileName = (name: string): VolumeFileName => {
     const special = SPECIAL.exec(name);
     const number = special ?? NUMBER.exec(name);
     const year = YEAR.exec(name);
+    const leading = number ? null : LEADING.exec(name);
+    if (leading) {
+        const title = leading[2]!.replace(TRAILING_TAGS, '').trim();
+        return {
+            number: String(Number(leading[1])),
+            ...(title && { title }),
+            year: year ? Number(year[1]) : undefined,
+        };
+    }
     const digits = special ? special[2] : (number?.[1] ?? number?.[2]);
     const series = number
         ? name

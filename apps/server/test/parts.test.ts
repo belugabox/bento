@@ -9,6 +9,35 @@ import { setup, writeCbz } from './helpers';
 
 const ADMIN = { id: 0, role: 'admin' as const, maxAge: null };
 
+describe('number and title at the start of a file name', () => {
+    it('reads « 1. Title (Chp1-15) » as volume 1 and its title', () => {
+        expect(parseVolumeFileName('1. La Preuve de Valeur (Chp1-15)')).toEqual(
+            { number: '1', title: 'La Preuve de Valeur' },
+        );
+        expect(
+            parseVolumeFileName(
+                '10. Le Jeu du Révolutionnaire - Révolution du Monde Démoniaque (Chp224-252)',
+            ),
+        ).toMatchObject({
+            number: '10',
+            title: 'Le Jeu du Révolutionnaire - Révolution du Monde Démoniaque',
+        });
+        expect(parseVolumeFileName('03 - Titre (2019) [Team]')).toEqual({
+            number: '3',
+            title: 'Titre',
+            year: 2019,
+        });
+    });
+
+    it('keeps a series name that starts with a number', () => {
+        expect(parseVolumeFileName('20th Century Boys T03')).toMatchObject({
+            series: '20th Century Boys',
+            number: '3',
+        });
+        expect(parseVolumeFileName('7 Seeds')).toEqual({});
+    });
+});
+
 describe('groups of volumes in file names', () => {
     it('reads the group as written, and the series without it', () => {
         expect(

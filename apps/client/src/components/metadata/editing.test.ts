@@ -149,6 +149,28 @@ describe('fillFromFileNames', () => {
         });
     });
 
+    it('reads the number and title of « 1. Title (Chp1-15) » when a draft opens', () => {
+        const arcs: EditableVolume[] = [
+            {
+                path: '_draft/O/1. La Preuve de Valeur (Chp1-15).cbz',
+                name: '1. La Preuve de Valeur (Chp1-15).cbz',
+                comicInfo: {},
+            },
+            {
+                path: '_draft/O/2. La Station Geumho (Chp16-26).cbz',
+                name: '2. La Station Geumho (Chp16-26).cbz',
+                // Un titre saisi reste.
+                comicInfo: { Title: 'Geumho' },
+            },
+        ];
+        const edits = fillFromFileNames(initialEdits(arcs), arcs, false, true);
+        expect(edits[arcs[0]!.path]).toEqual({
+            Number: '1',
+            Title: 'La Preuve de Valeur',
+        });
+        expect(edits[arcs[1]!.path]).toEqual({ Number: '2', Title: 'Geumho' });
+    });
+
     it('reads hors-séries and specials (HS01, SP01)', () => {
         const specials: EditableVolume[] = [
             {

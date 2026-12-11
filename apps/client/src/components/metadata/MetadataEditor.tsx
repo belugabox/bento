@@ -462,6 +462,7 @@ const fileNameLabel = (name: string) => {
             (parsed.kind && parsed.kind !== 'volume'
                 ? `${VOLUME_KIND_LABELS[parsed.kind].toLowerCase()} ${parsed.number}`
                 : `tome ${parsed.number}`),
+        parsed.title && `« ${parsed.title} »`,
         parsed.year,
     ]
         .filter(Boolean)

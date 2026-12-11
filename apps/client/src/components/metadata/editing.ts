@@ -263,6 +263,11 @@ export const fillFromFileNames = (
         if (parsed.kind && (overwrite || !kindOfWord(info.Format))) {
             next = setVolumeKind(next, volume.path, parsed.kind);
         }
+        // Titre d'un nom « 1. La Preuve de Valeur » (dès l'ouverture : les
+        // fiches n'en donnent pas de meilleur).
+        if (parsed.title && fillable(info.Title, overwrite)) {
+            next = setVolumeField(next, volume.path, 'Title', parsed.title);
+        }
         if (numbersOnly) continue;
         // Pas de titre par défaut (« Tome N ») : il est facultatif.
         if (parsed.year && fillable(info.Year, overwrite)) {
