@@ -47,6 +47,9 @@ export type VolumesStatus = {
  * est la plus proche des tomes de Bento est retenue. Manga-news compte dans
  * la série ses hors-séries et spéciaux (Death Note : « How to Read », le
  * 13e) : ceux de Bento en sont retirés ; Bedetheque les compte à part.
+ * Un tome au numéro non entier (Ghost in the Shell : 1, 1.5, 2) est un tome
+ * à part entière, compté par les fiches parmi les tomes parus : il reste
+ * autant de numéros entiers à attendre que de parus moins ces tomes-là.
  * L'admin peut choisir la fiche (`chosen`), si elle donne un nombre, ou
  * saisir le nombre lui-même (`manual`) : une fiche qui mêle tomes et
  * intégrales (Ping Pong sur Bedetheque) ne dit pas le bon.
@@ -57,18 +60,19 @@ export const volumesStatus = (
     chosen: PublishedCount['site'] | null = null,
     manual: number | null = null,
 ): VolumesStatus => {
-    const numbers = new Set(
-        volumes
-            .filter((v) => v.kind === 'volume')
-            .map((v) => Number(v.number))
-            .filter((n) => Number.isInteger(n) && n > 0),
-    );
+    const numbered = volumes
+        .filter((v) => v.kind === 'volume')
+        .map((v) => Number(v.number))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    const numbers = new Set(numbered.filter((n) => Number.isInteger(n)));
+    // Tomes à part entière au numéro non entier (1.5), comptés par les fiches.
+    const between = new Set(numbered.filter((n) => !Number.isInteger(n))).size;
     const extras = volumes.filter(
         (v) => v.kind === 'hors-serie' || v.kind === 'special',
     ).length;
     // Tomes de la série d'après une fiche, sans ce qu'elle compte en plus.
     const mainCount = ({ site, count }: PublishedCount) =>
-        site === 'manga-news' ? Math.max(count - extras, 0) : count;
+        Math.max(count - between - (site === 'manga-news' ? extras : 0), 0);
     const published =
         manual !== null
             ? null

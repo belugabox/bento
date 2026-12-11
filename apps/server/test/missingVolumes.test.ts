@@ -125,6 +125,19 @@ describe('missing volumes', () => {
         expect(volumesStatus(blacksad, [bdt(7)]).missing).toEqual([7]);
     });
 
+    it('counts a volume numbered 1.5 as a volume of its own', () => {
+        // Ghost in the Shell : tomes 1, 1.5 et 2, trois parus.
+        const ghost = [volume('1'), volume('1.5'), volume('2')];
+        expect(volumesStatus(ghost, [mn(3)]).missing).toEqual([]);
+        expect(volumesStatus(ghost, [bdt(3)]).missing).toEqual([]);
+        // Le plus proche reste choisi d'après les tomes entiers.
+        expect(volumesStatus(ghost, [mn(3), bdt(5)])).toMatchObject({
+            published: mn(3),
+            missing: [],
+        });
+        expect(volumesStatus(ghost, [mn(4)]).missing).toEqual([3]);
+    });
+
     it('takes the published count of each linked sheet that gives one', () => {
         const sheets = new Map([
             ['manga-news:Gantz', { volumeCount: 37 }],
