@@ -51,17 +51,25 @@ beforeEach(() => {
             init?.body ? JSON.parse(String(init.body)) : undefined,
         ]);
         const url = String(input);
-        const body = url.endsWith('/drafts/pending')
-            ? { series: 3 }
+        const body = url.endsWith('/admin/summary')
+            ? {
+                  drafts: 1,
+                  arrived: 0,
+                  pendingUsers: 2,
+                  toClassify: 0,
+                  toReview: 0,
+                  proposed: 0,
+                  missingVolumes: 0,
+                  maintenanceProblems: 0,
+                  update: null,
+              }
             : url.endsWith('/preview/accounts')
               ? accounts
-              : url.endsWith('/users/pending')
-                ? { count: 2 }
-                : url.endsWith('/me/invitations')
-                  ? init?.method === 'POST'
-                      ? { id: 1, token: 'tok', expiresAt: '2026-11-25' }
-                      : invitations
-                  : { preview: null };
+              : url.endsWith('/me/invitations')
+                ? init?.method === 'POST'
+                    ? { id: 1, token: 'tok', expiresAt: '2026-11-25' }
+                    : invitations
+                : { preview: null };
         return new Response(JSON.stringify(body), {
             headers: { 'Content-Type': 'application/json' },
         });
@@ -138,7 +146,7 @@ describe('MePage', () => {
         expect(screen.queryByText(/Inviter quelqu’un/)).toBeNull();
     });
 
-    it('links the account, the downloads and, for an admin, the admin pages', async () => {
+    it('links the account, the downloads and, for an admin, the administration', async () => {
         show(user());
 
         expect(
@@ -149,22 +157,16 @@ describe('MePage', () => {
             .getAllByRole('region')
             .map((region) => region.getAttribute('aria-label'));
         // « Mon compte » avant ce qui est sur l'appareil (demandé).
-        expect(sections).toEqual(
-            [
-                'Mon compte',
-                'Ma lecture',
-                'Sur cet appareil',
-                'Administration',
-                null,
-            ].filter((name) => name !== null),
-        );
+        expect(sections).toEqual([
+            'Mon compte',
+            'Ma lecture',
+            'Sur cet appareil',
+        ]);
         for (const [name, href] of [
             ['Mon compte', '/account'],
             ['Mes statistiques', '/me/stats'],
             ['Téléchargements', '/downloads'],
-            ['Séries', '/manage'],
-            ['Brouillons', '/drafts'],
-            ['Réglages', '/settings'],
+            ['Administration', '/admin'],
         ]) {
             expect(
                 screen

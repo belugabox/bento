@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { clearFoundSheets } from '@/components/downloads/foundSheets';
@@ -92,12 +92,16 @@ const mockServer = (given: Record<string, unknown>) => {
     });
 };
 
+/** Page Séries (où mène l'ancien onglet « À compléter »). */
+const ManagePage = () => <p>Séries {useLocation().search}</p>;
+
 const show = (entry: string) =>
     render(
         <MantineProvider>
             <MemoryRouter initialEntries={[entry]}>
                 <Routes>
                     <Route path="/find" element={<FindMangaPage />} />
+                    <Route path="/manage" element={<ManagePage />} />
                 </Routes>
             </MemoryRouter>
         </MantineProvider>,
@@ -111,6 +115,14 @@ afterEach(() => {
 });
 
 describe('FindMangaPage', () => {
+    it('sends the old « À compléter » tab to the series page', async () => {
+        mockServer({
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=missing');
+        expect(await screen.findByText('Séries ?tab=missing')).toBeTruthy();
+    });
+
     it('says when Prowlarr and Transmission are not set up', async () => {
         mockServer({
             'GET /downloads': { enabled: false, error: null, downloads: [] },
@@ -674,17 +686,8 @@ describe('FindMangaPage', () => {
             'GET /downloads': { enabled: true, error: null, downloads: [] },
             'POST /downloads': { error: null, downloads: [] },
         });
-        show('/find?tab=missing');
-        expect(
-            await screen.findByText(
-                'Manque : 12, 15, 37 (3 tomes) · 34 tomes dans Bento · 37 parus',
-            ),
-        ).toBeTruthy();
-        fireEvent.click(
-            screen.getByRole('button', {
-                name: 'Chercher les tomes manquants de Gantz',
-            }),
-        );
+        // Lien « Chercher » de la page Séries (onglet Tomes manquants).
+        show('/find?q=Gantz&complete=3');
         // Les torrents qui comblent, et la combinaison la moins lourde.
         expect(await screen.findByText('Compléter Gantz')).toBeTruthy();
         expect(screen.getByText('3 résultats · 1 série')).toBeTruthy();

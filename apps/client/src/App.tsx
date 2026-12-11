@@ -112,6 +112,12 @@ const FindMangaPage = lazy(() =>
 const UsersPage = lazy(() =>
     import('@/pages/UsersPage').then((m) => ({ default: m.UsersPage })),
 );
+const AdminPage = lazy(() =>
+    import('@/pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+);
+const SystemPage = lazy(() =>
+    import('@/pages/SystemPage').then((m) => ({ default: m.SystemPage })),
+);
 
 /** Réservé aux admins ; les autres reviennent à l'accueil. */
 const AdminOnly = ({ children }: { children: React.ReactNode }) =>
@@ -218,6 +224,22 @@ const AppRoutes = () => (
                         <Suspense fallback={<PageLoader />}>
                             <AccountPage />
                         </Suspense>
+                    }
+                />
+                <Route
+                    path="admin"
+                    element={
+                        <AdminOnly>
+                            <AdminPage />
+                        </AdminOnly>
+                    }
+                />
+                <Route
+                    path="system"
+                    element={
+                        <AdminOnly>
+                            <SystemPage />
+                        </AdminOnly>
                     }
                 />
                 <Route

@@ -149,7 +149,7 @@ export const StatsPage = () => {
 
     return (
         <Stack gap="xl">
-            <PageHeader back="/me" title="Statistiques" />
+            <PageHeader back="/admin" title="Statistiques" />
 
             <SimpleGrid cols={{ base: 2, sm: 3, md: 5 }}>
                 <StatTile label="Séries" value={formatNumber(totals.series)} />

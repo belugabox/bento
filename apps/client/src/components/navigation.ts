@@ -9,13 +9,25 @@ export const NAV_ITEMS = [
     { to: '/me', label: 'Moi' },
 ] as const;
 
-export type NavSection = (typeof NAV_ITEMS)[number]['to'];
+/** Espace d'administration : un onglet de plus, pour l'admin seulement. */
+export const ADMIN_ITEM = { to: '/admin', label: 'Admin' } as const;
+
+export type NavSection =
+    (typeof NAV_ITEMS)[number]['to'] | (typeof ADMIN_ITEM)['to'];
+
+/** Onglets de cette personne : « Admin » avant « Moi » pour l'admin. */
+export const navItems = (isAdmin: boolean) =>
+    isAdmin
+        ? [NAV_ITEMS[0], NAV_ITEMS[1], ADMIN_ITEM, NAV_ITEMS[2]]
+        : [...NAV_ITEMS];
 
 // Pages ouvertes depuis « Moi » : son onglet reste allumé.
-const ME_PAGES = [
-    '/me',
-    '/account',
-    '/downloads',
+const ME_PAGES = ['/me', '/account', '/downloads'];
+
+// Pages de l'administration (l'éditeur d'une série compris).
+const ADMIN_PAGES = [
+    '/admin',
+    '/system',
     '/find',
     '/manage',
     '/drafts',
@@ -24,18 +36,21 @@ const ME_PAGES = [
     '/settings',
 ];
 
+const under = (pathname: string, pages: string[]) =>
+    pages.some((page) => pathname === page || pathname.startsWith(`${page}/`));
+
 /** Onglet d'une page : la fiche d'une série est dans la bibliothèque. */
 export const navSection = (pathname: string): NavSection | null => {
     if (pathname === '/') return '/';
     if (pathname.startsWith('/library') || /^\/series\/\d+$/.test(pathname)) {
         return '/library';
     }
+    if (under(pathname, ME_PAGES)) return '/me';
     if (
-        ME_PAGES.some(
-            (page) => pathname === page || pathname.startsWith(`${page}/`),
-        )
+        under(pathname, ADMIN_PAGES) ||
+        /^\/series\/\d+\/edit$/.test(pathname)
     ) {
-        return '/me';
+        return '/admin';
     }
     return null;
 };

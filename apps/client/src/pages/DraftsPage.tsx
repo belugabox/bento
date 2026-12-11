@@ -265,7 +265,7 @@ export const DraftsPage = () => {
     return (
         <Stack>
             <Group justify="space-between">
-                <PageHeader back="/me" title="Brouillons" />
+                <PageHeader back="/admin" title="Brouillons" />
                 {libraries.data && libraries.data.length > 1 && (
                     <Select
                         allowDeselect={false}

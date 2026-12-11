@@ -32,7 +32,7 @@ import {
     IconSend,
 } from '@tabler/icons-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 
 import { SOURCE_LABELS, sourceUrl } from '@server/types';
 
@@ -49,7 +49,6 @@ import {
     type ChosenSheet,
     SheetPicker,
 } from '@/components/downloads/SheetPicker';
-import { ToCompleteList } from '@/components/downloads/ToCompleteList';
 import { isActive } from '@/components/downloads/downloadState';
 import {
     type FoundSheet,
@@ -866,9 +865,7 @@ export const FindMangaPage = () => {
     const [params, setParams] = useSearchParams();
     const tabParam = params.get('tab');
     const tab =
-        tabParam === 'sent' || tabParam === 'missing' || tabParam === 'discover'
-            ? tabParam
-            : 'search';
+        tabParam === 'sent' || tabParam === 'discover' ? tabParam : 'search';
     // Série à compléter : ses torrents qui comblent, la meilleure
     // combinaison.
     const completeParam = Number(params.get('complete'));
@@ -1002,10 +999,14 @@ export const FindMangaPage = () => {
         return () => clearInterval(timer);
     }, [active, reload]);
 
+    // Ancien onglet « À compléter » : la liste est dans la page Séries.
+    if (tabParam === 'missing') {
+        return <Navigate to="/manage?tab=missing" replace />;
+    }
     if (status.error) {
         return (
             <Stack>
-                <PageHeader back="/me" title="Trouver des mangas" />
+                <PageHeader back="/admin" title="Trouver des mangas" />
                 <Alert color="red">{status.error.message}</Alert>
             </Stack>
         );
@@ -1014,7 +1015,7 @@ export const FindMangaPage = () => {
     if (!status.data.enabled) {
         return (
             <Stack>
-                <PageHeader back="/me" title="Trouver des mangas" />
+                <PageHeader back="/admin" title="Trouver des mangas" />
                 <Alert color="gray">
                     Prowlarr et Transmission ne sont pas configurés
                     (PROWLARR_URL, PROWLARR_API_KEY, TRANSMISSION_URL…).
@@ -1055,7 +1056,7 @@ export const FindMangaPage = () => {
     return (
         <Stack>
             <PageHeader
-                back="/me"
+                back="/admin"
                 title="Trouver des mangas"
                 description="Recherche dans Prowlarr, envoi à Transmission ; beluga-box rapatrie ensuite les fichiers dans les brouillons."
             />
@@ -1064,9 +1065,7 @@ export const FindMangaPage = () => {
                 onChange={(value) =>
                     update({
                         tab:
-                            value === 'sent' ||
-                            value === 'missing' ||
-                            value === 'discover'
+                            value === 'sent' || value === 'discover'
                                 ? value
                                 : null,
                     })
@@ -1085,12 +1084,6 @@ export const FindMangaPage = () => {
                         leftSection={<IconCompass size={16} />}
                     >
                         Découvrir
-                    </Tabs.Tab>
-                    <Tabs.Tab
-                        value="missing"
-                        leftSection={<IconListCheck size={16} />}
-                    >
-                        À compléter
                     </Tabs.Tab>
                     <Tabs.Tab
                         value="sent"
@@ -1263,22 +1256,6 @@ export const FindMangaPage = () => {
                                 { key: series.key, name: series.title },
                             ])
                         }
-                    />
-                </Tabs.Panel>
-                <Tabs.Panel value="missing">
-                    <ToCompleteList
-                        onSearch={(series) => {
-                            update(
-                                {
-                                    tab: null,
-                                    q: searchText(series.name),
-                                    tome: null,
-                                    complete: String(series.seriesId),
-                                },
-                                true,
-                            );
-                            window.scrollTo({ top: 0 });
-                        }}
                     />
                 </Tabs.Panel>
                 <Tabs.Panel value="sent">
