@@ -66,8 +66,18 @@ beforeEach(() => {
         const url = String(input);
         const body = url.endsWith('/health')
             ? { status: 'ok', version: '1', offlineLibraries: health }
-            : url.endsWith('/drafts/pending')
-              ? { series: 3 }
+            : url.endsWith('/admin/summary')
+              ? {
+                    drafts: 2,
+                    arrived: 0,
+                    pendingUsers: 1,
+                    toClassify: 4,
+                    toReview: 0,
+                    proposed: 0,
+                    missingVolumes: 5,
+                    maintenanceProblems: 0,
+                    update: null,
+                }
               : url.endsWith('/tasks')
                 ? tasks
                 : url.endsWith('/preview/accounts')
@@ -113,15 +123,16 @@ describe('AppHeader', () => {
         ).toBe('/me');
     });
 
-    it('shows admins how many series wait in the drafts', async () => {
+    it('links admins to the administration, with what waits for them', async () => {
         show(user());
 
-        expect(await screen.findByText('3')).toBeTruthy();
-        expect(
-            screen
-                .getByRole('link', { name: 'Brouillons' })
-                .getAttribute('href'),
-        ).toBe('/drafts');
+        // Brouillons et comptes à valider ; pas les tomes manquants ni les
+        // séries à classer, qui peuvent attendre.
+        const link = await screen.findByRole('link', {
+            name: 'Admin (3 à traiter)',
+        });
+        expect(link.getAttribute('href')).toBe('/admin');
+        expect(screen.getByText('3')).toBeTruthy();
     });
 
     it('shows admins the background tasks and their progress', async () => {
@@ -144,10 +155,10 @@ describe('AppHeader', () => {
         expect(screen.getByText('30 / 120')).toBeTruthy();
     });
 
-    it('hides the drafts from readers', () => {
+    it('hides the administration from readers', () => {
         show(user({ role: 'reader' }));
 
-        expect(screen.queryByRole('link', { name: 'Brouillons' })).toBeNull();
+        expect(screen.queryByRole('link', { name: /^Admin/ })).toBeNull();
         // Rien de l'admin (brouillons, tâches) ; l'état du serveur, oui.
         expect(requests.filter(([, url]) => url !== '/api/health')).toEqual([]);
     });
@@ -172,7 +183,7 @@ describe('AppHeader', () => {
     it('says nothing on a normal server', async () => {
         const { container } = show(user());
 
-        await screen.findByText('3');
+        await screen.findByRole('link', { name: 'Admin (3 à traiter)' });
         expect(
             screen.queryByRole('button', { name: 'Copie de la prod' }),
         ).toBeNull();

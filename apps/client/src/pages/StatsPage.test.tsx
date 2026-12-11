@@ -1,5 +1,5 @@
 import { MantineProvider } from '@mantine/core';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -146,21 +146,19 @@ afterEach(() => {
 });
 
 describe('StatsPage', () => {
-    it('sums up the library, ratings and readers, and scans a library', async () => {
+    it('sums up the library, ratings and readers', async () => {
         const requests: string[] = [];
         vi.spyOn(globalThis, 'fetch').mockImplementation(
             async (input, init) => {
                 requests.push(`${init?.method ?? 'GET'} ${String(input)}`);
                 const url = String(input);
-                return url.endsWith('/scan')
-                    ? respond({ added: 2, updated: 0, removed: 0, errors: [] })
-                    : url.startsWith('/api/stats/reading')
-                      ? respond(READING)
-                      : url.startsWith('/api/stats/library')
-                        ? respond(LIBRARY)
-                        : url.startsWith('/api/stats/rankings')
-                          ? respond(RANKINGS)
-                          : respond(STATS);
+                return url.startsWith('/api/stats/reading')
+                    ? respond(READING)
+                    : url.startsWith('/api/stats/library')
+                      ? respond(LIBRARY)
+                      : url.startsWith('/api/stats/rankings')
+                        ? respond(RANKINGS)
+                        : respond(STATS);
             },
         );
 
@@ -238,11 +236,7 @@ describe('StatsPage', () => {
         ).toBeTruthy();
         expect(screen.getByText(/masquées aux comptes limités/)).toBeTruthy();
 
-        await act(async () => {
-            fireEvent.click(screen.getByRole('button', { name: 'Scanner' }));
-        });
-
-        expect(requests).toContain('POST /api/libraries/1/scan');
-        expect(await screen.findByText(/2 ajouté\(s\)/)).toBeTruthy();
+        // Le scan est dans la page Système.
+        expect(screen.queryByRole('button', { name: 'Scanner' })).toBeNull();
     });
 });

@@ -1,5 +1,4 @@
 import {
-    Badge,
     Group,
     NavLink,
     Paper,
@@ -11,95 +10,30 @@ import {
 import { useDisclosure } from '@mantine/hooks';
 import {
     IconArrowBackUp,
-    IconChartBar,
     IconChartLine,
     IconChevronRight,
-    IconCloudDownload,
     IconDownload,
     IconEye,
-    IconInbox,
     IconLogout,
     IconPalette,
-    IconSettings,
-    IconTags,
+    IconShieldCog,
     IconUserPlus,
-    IconUsers,
 } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { AppearanceModal } from '@/components/AppearanceModal';
+import { CountPill, LinkGroup, PageLink } from '@/components/LinkGroup';
 import { PreviewModal } from '@/components/PreviewModal';
 import { ReaderInviteModal } from '@/components/accounts/ReaderInviteModal';
 import { UserAvatar } from '@/components/accounts/UserAvatar';
+import { adminBadge, useAdminSummary } from '@/components/admin/adminSummary';
 import { ageLimitLabel } from '@/components/ageLimits';
 import { formatSize } from '@/components/format';
 import { switchView } from '@/components/switchView';
 import { useWeekLabel } from '@/components/weekLabel';
 import { useDownloads } from '@/offline/downloads';
-import {
-    fetchPendingDrafts,
-    fetchPendingUsers,
-    fetchToClassifyCount,
-    stopPreview,
-} from '@/services/api';
+import { stopPreview } from '@/services/api';
 import { logout, useCurrentUser } from '@/services/auth';
-import { useQuery } from '@/services/useQuery';
-
-/** Un bloc de liens, sous un titre discret. */
-const LinkGroup = ({
-    title,
-    children,
-}: {
-    title?: string;
-    children: ReactNode;
-}) => (
-    <Stack gap={6} component="section" aria-label={title}>
-        {title && (
-            <Text
-                size="xs"
-                c="var(--mantine-primary-color-light-color)"
-                fw={600}
-                tt="uppercase"
-                style={{ letterSpacing: '0.08em' }}
-            >
-                {title}
-            </Text>
-        )}
-        <Paper withBorder radius="md" style={{ overflow: 'hidden' }}>
-            {children}
-        </Paper>
-    </Stack>
-);
-
-/** Lien vers une page : icône, nom, à droite un compte ou un chevron. */
-const PageLink = ({
-    to,
-    icon,
-    label,
-    description,
-    side,
-}: {
-    to: string;
-    icon: ReactNode;
-    label: string;
-    description?: string;
-    side?: ReactNode;
-}) => (
-    <NavLink
-        component={Link}
-        to={to}
-        leftSection={icon}
-        label={label}
-        description={description}
-        rightSection={
-            <Group gap={6} wrap="nowrap">
-                {side}
-                <IconChevronRight size={14} />
-            </Group>
-        }
-    />
-);
 
 /** Tomes et place prise sur l'appareil. */
 const downloadsLabel = (count: number, bytes: number) =>
@@ -107,59 +41,17 @@ const downloadsLabel = (count: number, bytes: number) =>
         ? `${count} tome${count > 1 ? 's' : ''} · ${formatSize(bytes)}`
         : 'Aucun tome';
 
-/** Admin : séries à classer et brouillons en attente, sur les liens. */
-const AdminLinks = () => {
-    const user = useCurrentUser();
-    const toClassify = useQuery(fetchToClassifyCount, []);
-    const drafts = useQuery(fetchPendingDrafts, []);
-    const accounts = useQuery(fetchPendingUsers, []);
-    const pill = (count: number | undefined) =>
-        count ? (
-            <Badge size="sm" variant="light" circle>
-                {count}
-            </Badge>
-        ) : null;
+/** Admin : l'espace d'administration, avec ce qui l'attend. */
+const AdminLink = () => {
+    const badge = adminBadge(useAdminSummary(true));
     return (
-        <LinkGroup title="Administration">
+        <LinkGroup>
             <PageLink
-                to="/manage"
-                icon={<IconTags size={18} />}
-                label="Séries"
-                description="Fiches à compléter, tomes manquants"
-                side={pill(toClassify.data?.count)}
-            />
-            <PageLink
-                to="/drafts"
-                icon={<IconInbox size={18} />}
-                label="Brouillons"
-                side={pill(drafts.data?.series)}
-            />
-            {user.canDownload && (
-                <PageLink
-                    to="/find"
-                    icon={<IconCloudDownload size={18} />}
-                    label="Trouver des mangas"
-                    description="Prowlarr, Transmission"
-                />
-            )}
-            <PageLink
-                to="/stats"
-                icon={<IconChartBar size={18} />}
-                label="Statistiques"
-            />
-            <PageLink
-                to="/users"
-                icon={<IconUsers size={18} />}
-                label="Comptes"
-                description={
-                    accounts.data?.count ? 'Invités à valider' : undefined
-                }
-                side={pill(accounts.data?.count)}
-            />
-            <PageLink
-                to="/settings"
-                icon={<IconSettings size={18} />}
-                label="Réglages"
+                to="/admin"
+                icon={<IconShieldCog size={18} />}
+                label="Administration"
+                description="Brouillons, séries, comptes, réglages"
+                side={<CountPill count={badge} />}
             />
         </LinkGroup>
     );
@@ -277,7 +169,7 @@ export const MePage = () => {
                 </LinkGroup>
             )}
 
-            {isAdmin && <AdminLinks />}
+            {isAdmin && <AdminLink />}
 
             <LinkGroup>
                 {(isAdmin || user.preview) && (

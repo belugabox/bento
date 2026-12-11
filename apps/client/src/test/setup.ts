@@ -1,6 +1,7 @@
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
+import { clearAdminSummary } from '@/components/admin/adminSummary';
 import { clearPrefetched } from '@/offline/reading';
 import { clearQueryCache } from '@/services/useQuery';
 
@@ -10,6 +11,7 @@ afterEach(() => {
     cleanup();
     clearQueryCache();
     clearPrefetched();
+    clearAdminSummary();
 });
 
 // API du navigateur absentes de jsdom, utilisées par Mantine.

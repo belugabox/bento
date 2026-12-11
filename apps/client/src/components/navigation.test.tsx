@@ -36,8 +36,10 @@ describe('navigation', () => {
     it('lights the tab of each page', () => {
         expect(navSection('/')).toBe('/');
         expect(navSection('/series/4')).toBe('/library');
-        expect(navSection('/series/4/edit')).toBeNull();
-        expect(navSection('/stats/readers/3')).toBe('/me');
+        expect(navSection('/series/4/edit')).toBe('/admin');
+        expect(navSection('/stats/readers/3')).toBe('/admin');
+        expect(navSection('/me/stats')).toBe('/me');
+        expect(navSection('/system')).toBe('/admin');
         expect(navSection('/read/7')).toBeNull();
     });
 });

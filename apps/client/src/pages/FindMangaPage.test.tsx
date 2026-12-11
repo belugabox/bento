@@ -1,7 +1,7 @@
 import { MantineProvider } from '@mantine/core';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearFoundSheets } from '@/components/downloads/foundSheets';
 import { clearSearchCache } from '@/components/downloads/searchCache';
@@ -92,12 +92,16 @@ const mockServer = (given: Record<string, unknown>) => {
     });
 };
 
+/** Page Séries (où mène l'ancien onglet « À compléter »). */
+const ManagePage = () => <p>Séries {useLocation().search}</p>;
+
 const show = (entry: string) =>
     render(
         <MantineProvider>
             <MemoryRouter initialEntries={[entry]}>
                 <Routes>
                     <Route path="/find" element={<FindMangaPage />} />
+                    <Route path="/manage" element={<ManagePage />} />
                 </Routes>
             </MemoryRouter>
         </MantineProvider>,
@@ -111,6 +115,14 @@ afterEach(() => {
 });
 
 describe('FindMangaPage', () => {
+    it('sends the old « À compléter » tab to the series page', async () => {
+        mockServer({
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=missing');
+        expect(await screen.findByText('Séries ?tab=missing')).toBeTruthy();
+    });
+
     it('says when Prowlarr and Transmission are not set up', async () => {
         mockServer({
             'GET /downloads': { enabled: false, error: null, downloads: [] },
@@ -674,17 +686,8 @@ describe('FindMangaPage', () => {
             'GET /downloads': { enabled: true, error: null, downloads: [] },
             'POST /downloads': { error: null, downloads: [] },
         });
-        show('/find?tab=missing');
-        expect(
-            await screen.findByText(
-                'Manque : 12, 15, 37 (3 tomes) · 34 tomes dans Bento · 37 parus',
-            ),
-        ).toBeTruthy();
-        fireEvent.click(
-            screen.getByRole('button', {
-                name: 'Chercher les tomes manquants de Gantz',
-            }),
-        );
+        // Lien « Chercher » de la page Séries (onglet Tomes manquants).
+        show('/find?q=Gantz&complete=3');
         // Les torrents qui comblent, et la combinaison la moins lourde.
         expect(await screen.findByText('Compléter Gantz')).toBeTruthy();
         expect(screen.getByText('3 résultats · 1 série')).toBeTruthy();
@@ -1009,11 +1012,23 @@ describe('FindMangaPage', () => {
 });
 
 describe('Discover tab', () => {
+    beforeEach(() => localStorage.removeItem('bento:discover'));
+
+    const FOUND = {
+        count: 4,
+        seeders: 25,
+        french: true,
+        complete: true,
+        maxVolume: 6,
+        checkedAt: 1,
+    };
     const entry = (title: string, more: Record<string, unknown> = {}) => ({
         id: title.replace(/ /g, '-'),
         title,
         key: title.toLowerCase(),
         availability: null,
+        reasons: [{ kind: 'popular', title: 'Seinen' }],
+        sent: false,
         ...more,
     });
     const VIEW = {
@@ -1026,43 +1041,64 @@ describe('Discover tab', () => {
             { name: 'Seinen', selected: true, count: 2 },
             { name: 'Josei', selected: false, count: 5 },
         ],
-        sections: [
-            {
-                kind: 'popular',
-                title: 'Seinen',
-                inBento: 3,
-                series: [
-                    entry('Akira', {
-                        volumeCount: 6,
-                        availability: {
-                            count: 4,
-                            seeders: 25,
-                            french: true,
-                            complete: true,
-                            maxVolume: 6,
-                            checkedAt: 1,
-                        },
-                    }),
-                    entry('Ajin', {
-                        availability: {
-                            count: 0,
-                            seeders: 0,
-                            french: false,
-                            complete: false,
-                            maxVolume: null,
-                            checkedAt: 1,
-                        },
-                    }),
+        options: {
+            themes: null,
+            familyThemes: 5,
+            themeSeries: 10,
+            authors: 5,
+        },
+        themes: [
+            { key: 'survivre', name: 'survivre', family: true, followed: true },
+            { key: 'lycee', name: 'Lycée', family: false, followed: false },
+        ],
+        lists: [
+            { kind: 'popular', title: 'Seinen', count: 2, inBento: 3 },
+            { kind: 'theme', title: 'survivre', count: 2, inBento: 0 },
+        ],
+        series: [
+            entry('Ajin', {
+                availability: {
+                    count: 0,
+                    seeders: 0,
+                    french: false,
+                    complete: false,
+                    maxVolume: null,
+                    checkedAt: 1,
+                },
+            }),
+            entry('Akira', {
+                volumeCount: 6,
+                availability: FOUND,
+                // Dans deux listes : une seule carte.
+                reasons: [
+                    { kind: 'popular', title: 'Seinen' },
+                    { kind: 'theme', title: 'survivre' },
                 ],
-            },
-            {
-                kind: 'theme',
-                title: 'survivre',
-                inBento: 0,
-                series: [entry('Graineliers', { rating: 16.5, year: 2014 })],
-            },
+            }),
+            entry('Graineliers', {
+                rating: 16.5,
+                year: 2014,
+                reasons: [{ kind: 'theme', title: 'survivre' }],
+            }),
+            entry('Gigant', {
+                availability: { ...FOUND, french: false, complete: false },
+                reasons: [
+                    {
+                        kind: 'author',
+                        title: 'Hiroya OKU',
+                        from: 'Gantz',
+                    },
+                ],
+                sent: true,
+            }),
         ],
     };
+    const titles = () =>
+        screen
+            .getAllByRole('button', { name: /^Chercher / })
+            .map((button) =>
+                button.getAttribute('aria-label')!.slice('Chercher '.length),
+            );
 
     it('shows the lists with what the indexers have, and searches a series', async () => {
         mockServer({
@@ -1074,23 +1110,32 @@ describe('Discover tab', () => {
         expect(await screen.findByText('Akira')).toBeTruthy();
         expect(
             screen.getByText(
-                "Séries de Manga-news que Bento n'a pas, cherchées sur les indexeurs une par minute. 2 séries vérifiées, 1 à vérifier.",
+                "Séries de Manga-news que Bento n'a pas, cherchées sur les indexeurs une par minute. 2 séries vérifiées, 1 à vérifier. 3 séries de ces listes déjà dans Bento.",
             ),
         ).toBeTruthy();
-        expect(screen.getByText('3 séries déjà dans Bento')).toBeTruthy();
-        expect(screen.getByText('4 torrents')).toBeTruthy();
+        expect(screen.getAllByText('4 torrents')).toHaveLength(2);
         expect(
             screen.getByText("VF · complet · jusqu'au T6 · 25 seeders"),
         ).toBeTruthy();
         expect(screen.getByText('Introuvable')).toBeTruthy();
         expect(screen.getByText('À vérifier')).toBeTruthy();
         expect(screen.getByText('16,5/20 · 2014')).toBeTruthy();
-        expect(screen.getByText('Survivre')).toBeTruthy();
+        // Pourquoi chaque série est là.
+        expect(screen.getAllByText('Populaire · Seinen')).toHaveLength(2);
+        expect(screen.getAllByText('Thème : survivre')).toHaveLength(2);
+        expect(screen.getByText('Auteur de Gantz')).toBeTruthy();
+        expect(screen.getByText('Envoyée')).toBeTruthy();
+        // Pertinence : disponibles, la plus citée d'abord ; pas encore
+        // cherchées, introuvables ; envoyées à la fin.
+        expect(titles()).toEqual(['Akira', 'Graineliers', 'Ajin', 'Gigant']);
 
         // Disponibles seulement.
         fireEvent.click(screen.getByLabelText('Disponibles seulement'));
-        expect(screen.queryByText('Ajin')).toBeNull();
-        expect(screen.queryByText('Graineliers')).toBeNull();
+        expect(titles()).toEqual(['Akira', 'Gigant']);
+        // Choix gardé sur l'appareil.
+        expect(
+            JSON.parse(localStorage.getItem('bento:discover')!),
+        ).toMatchObject({ availableOnly: true });
 
         fireEvent.click(screen.getByRole('button', { name: 'Chercher Akira' }));
         await vi.waitFor(() =>
@@ -1124,7 +1169,8 @@ describe('Discover tab', () => {
             'GET /downloads/discover': {
                 ...VIEW,
                 fetchedAt: null,
-                sections: [],
+                series: [],
+                lists: [],
                 types: [],
                 error: 'Manga-news refuse pour l’instant (protection anti-robot)',
                 retryAt,
@@ -1164,6 +1210,119 @@ describe('Discover tab', () => {
         await vi.waitFor(() =>
             expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
                 types: ['Seinen', 'Josei'],
+            }),
+        );
+    });
+
+    it('filters by list, French and complete, and sorts', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        await screen.findByText('Akira');
+
+        fireEvent.click(screen.getByLabelText('VF seulement'));
+        expect(titles()).toEqual(['Akira']);
+        fireEvent.click(screen.getByLabelText('VF seulement'));
+        fireEvent.click(screen.getByLabelText('Complètes seulement'));
+        expect(titles()).toEqual(['Akira']);
+        fireEvent.click(screen.getByLabelText('Complètes seulement'));
+
+        fireEvent.click(screen.getByRole('textbox', { name: 'Listes' }));
+        fireEvent.click(await screen.findByRole('option', { name: 'Auteurs' }));
+        expect(titles()).toEqual(['Gigant']);
+        fireEvent.click(screen.getByRole('textbox', { name: 'Listes' }));
+        fireEvent.click(
+            await screen.findByRole('option', { name: 'Toutes les listes' }),
+        );
+
+        fireEvent.click(screen.getByRole('textbox', { name: 'Trier par' }));
+        fireEvent.click(await screen.findByRole('option', { name: 'Nom' }));
+        // Les envoyées restent à la fin.
+        expect(titles()).toEqual(['Ajin', 'Akira', 'Graineliers', 'Gigant']);
+    });
+
+    it('shows the summary of a series from its sheet', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'GET /metadata/manga-news/series': {
+                id: 'Akira',
+                title: 'Akira',
+                writer: 'Katsuhiro Otomo',
+                penciller: 'Katsuhiro Otomo',
+                genres: ['Science-fiction'],
+                themes: ['post-apocalyptique'],
+                summary: 'Neo-Tokyo, 2019.',
+                year: 1982,
+            },
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Résumé de Akira' }),
+        );
+        expect(await screen.findByText('Neo-Tokyo, 2019.')).toBeTruthy();
+        expect(screen.getByText('post-apocalyptique')).toBeTruthy();
+        expect(screen.getByText('Katsuhiro Otomo · 1982')).toBeTruthy();
+        expect(
+            requests.some(([, url]) =>
+                url.includes('/metadata/manga-news/series?id=Akira'),
+            ),
+        ).toBe(true);
+    });
+
+    it('checks a series right away', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'POST /downloads/discover/check': {
+                ...VIEW,
+                series: VIEW.series.map((item) =>
+                    item.key === 'graineliers'
+                        ? { ...item, availability: FOUND }
+                        : item,
+                ),
+            },
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', {
+                name: 'Vérifier maintenant Graineliers',
+            }),
+        );
+        await vi.waitFor(() =>
+            expect(screen.getAllByText('4 torrents')).toHaveLength(3),
+        );
+        expect(requests).toContainEqual([
+            'POST',
+            '/api/downloads/discover/check',
+            { key: 'graineliers' },
+        ]);
+    });
+
+    it('chooses the followed themes and the authors', async () => {
+        mockServer({
+            'GET /downloads/discover': VIEW,
+            'PUT /downloads/discover/options': VIEW,
+            'GET /downloads': { enabled: true, error: null, downloads: [] },
+        });
+        show('/find?tab=discover');
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Thèmes et auteurs' }),
+        );
+        fireEvent.click(await screen.findByText('Choisis'));
+        fireEvent.change(
+            screen.getByRole('textbox', { name: 'Auteurs de la famille' }),
+            { target: { value: '3' } },
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+        await vi.waitFor(() =>
+            expect(requests.find(([method]) => method === 'PUT')?.[2]).toEqual({
+                themes: ['survivre'],
+                familyThemes: 5,
+                themeSeries: 10,
+                authors: 3,
             }),
         );
     });

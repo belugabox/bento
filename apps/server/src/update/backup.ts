@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Db } from '../db';
@@ -43,4 +43,38 @@ export const backupDatabase = async (
         await rm(path.join(dir, old), { force: true });
     }
     return file;
+};
+
+export type BackupFile = {
+    name: string;
+    size: number;
+    /** Date de la copie (celle du fichier). */
+    createdAt: number;
+    /** Sauvegarde de la maintenance de nuit, sinon d'une mise à jour. */
+    nightly: boolean;
+};
+
+/** Sauvegardes de la base, la plus récente d'abord (page Système). */
+export const listBackups = async (dir: string): Promise<BackupFile[]> => {
+    const names = await readdir(dir).catch(() => [] as string[]);
+    const files = await Promise.all(
+        names
+            .filter((name) => BACKUP_NAME.test(name))
+            .map(async (name) => {
+                const info = await stat(path.join(dir, name)).catch(
+                    () => undefined,
+                );
+                return info
+                    ? {
+                          name,
+                          size: info.size,
+                          createdAt: info.mtimeMs,
+                          nightly: isNightly(name),
+                      }
+                    : undefined;
+            }),
+    );
+    return files
+        .filter((file): file is BackupFile => !!file)
+        .sort((a, b) => b.createdAt - a.createdAt);
 };

@@ -310,7 +310,7 @@ const VolumesCountLine = ({
                             style={{ flexShrink: 0 }}
                             aria-label="Fiche qui donne le nombre de tomes"
                         >
-                            Changer
+                            Corriger le nombre
                         </Anchor>
                     </Menu.Target>
                     <Menu.Dropdown>
@@ -906,7 +906,7 @@ export const SeriesManagementPage = () => {
     return (
         <Stack gap="sm">
             <div>
-                <PageHeader back="/me" title="Séries" />
+                <PageHeader back="/admin" title="Séries" />
                 <Text size="sm" c="dimmed">
                     Chaque onglet est une file de séries à traiter. Sans âge,
                     une série est masquée aux comptes limités.

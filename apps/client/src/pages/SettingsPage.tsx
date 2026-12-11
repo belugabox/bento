@@ -13,26 +13,20 @@ import {
 } from '@mantine/core';
 import {
     IconAdjustments,
-    IconDatabaseImport,
     IconTags,
-    IconTool,
-    IconVersions,
     IconWorldSearch,
 } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 
 import { AgesSettings } from '@/components/AgesSettings';
 import { FormatsSettings } from '@/components/FormatsSettings';
 import { GenresSettings } from '@/components/GenresSettings';
-import { KavitaMigration } from '@/components/KavitaMigration';
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
 import { SheetRefreshSettings } from '@/components/SheetRefreshSettings';
 import { SourcePrioritySettings } from '@/components/SourcePrioritySettings';
 import { AccentPicker, ColorSchemeControl } from '@/components/ThemePickers';
-import { MaintenanceSettings } from '@/components/settings/MaintenanceSettings';
-import { VersionSettings } from '@/components/settings/VersionSettings';
 import { useDefaultAppearance } from '@/components/theme';
 import {
     type Settings,
@@ -67,22 +61,16 @@ const QUALITY_MARKS = [
 /** Réglages de l'onglet « Général » (la grille d'âges est à part). */
 type GeneralSettings = Pick<
     Settings,
-    | 'compression'
-    | 'scanIntervalMinutes'
-    | 'appearance'
-    | 'readByPercent'
-    | 'readersCanInvite'
+    'compression' | 'appearance' | 'readByPercent' | 'readersCanInvite'
 >;
 
 const generalOf = ({
     compression,
-    scanIntervalMinutes,
     appearance,
     readByPercent,
     readersCanInvite,
 }: Settings): GeneralSettings => ({
     compression,
-    scanIntervalMinutes,
     appearance,
     readByPercent,
     readersCanInvite,
@@ -209,22 +197,6 @@ const SettingsForm = ({
                 />
             </Section>
 
-            <Section title="Scan des bibliothèques">
-                <NumberInput
-                    label="Scan automatique toutes les (minutes)"
-                    description="0 : jamais (le scan reste possible depuis les statistiques, et après chaque publication)."
-                    min={0}
-                    max={7 * 24 * 60}
-                    value={values.scanIntervalMinutes}
-                    onChange={(value) =>
-                        setValues((current) => ({
-                            ...current,
-                            scanIntervalMinutes: Number(value) || 0,
-                        }))
-                    }
-                />
-            </Section>
-
             <Section
                 title="Lu par"
                 description="Sur la fiche d’une série, les avatars des autres comptes qui en ont lu assez."
@@ -307,24 +279,20 @@ const SettingsForm = ({
 };
 
 // Onglets ; un onglet absent d'ici n'apparaîtrait jamais (« Général »).
-const TABS = [
-    'general',
-    'classement',
-    'fiches',
-    'maintenance',
-    'kavita',
-    'version',
-] as const;
+const TABS = ['general', 'classement', 'fiches'] as const;
+// Anciens onglets, passés dans la page Système.
+const SYSTEM_TABS: Record<string, string> = {
+    maintenance: '/system',
+    version: '/system?tab=version',
+};
 type Tab = (typeof TABS)[number];
 
 /**
- * Réglages de Bento (admin) : « Général » (compression, scan, apparence ;
- * enregistrés ensemble), « Classement » (formats, âges, genres), « Fiches
- * en ligne » (mise à jour automatique, sites), « Maintenance » (la nuit),
- * « Kavita » et « Version »
- * (mise à jour de Bento) ; les autres
- * réglages sont enregistrés à chaque changement. L'onglet reste dans
- * l'adresse.
+ * Réglages de Bento (admin) : « Général » (compression, lecture,
+ * invitations, apparence ; enregistrés ensemble), « Classement » (formats,
+ * âges, genres), « Fiches en ligne » (mise à jour automatique, sites) ; les
+ * autres réglages sont enregistrés à chaque changement. Maintenance, version
+ * et scan sont dans la page Système. L'onglet reste dans l'adresse.
  */
 export const SettingsPage = () => {
     const { data, error } = useQuery(fetchSettings, []);
@@ -334,12 +302,15 @@ export const SettingsPage = () => {
     const tab: Tab = TABS.find((t) => t === asked) ?? 'general';
     const current = saved ?? data;
 
+    if (asked && SYSTEM_TABS[asked]) {
+        return <Navigate to={SYSTEM_TABS[asked]} replace />;
+    }
     if (error) return <Alert color="red">{error.message}</Alert>;
     if (!current) return <PageLoader />;
 
     return (
         <Stack maw={720} mx="auto" w="100%">
-            <PageHeader back="/me" title="Réglages" />
+            <PageHeader back="/admin" title="Réglages" />
             <Tabs
                 value={tab}
                 onChange={(value) =>
@@ -369,24 +340,6 @@ export const SettingsPage = () => {
                     >
                         Fiches en ligne
                     </Tabs.Tab>
-                    <Tabs.Tab
-                        value="maintenance"
-                        leftSection={<IconTool size={16} />}
-                    >
-                        Maintenance
-                    </Tabs.Tab>
-                    <Tabs.Tab
-                        value="kavita"
-                        leftSection={<IconDatabaseImport size={16} />}
-                    >
-                        Kavita
-                    </Tabs.Tab>
-                    <Tabs.Tab
-                        value="version"
-                        leftSection={<IconVersions size={16} />}
-                    >
-                        Version
-                    </Tabs.Tab>
                 </Tabs.List>
                 <Tabs.Panel value="general">
                     <SettingsForm saved={current} onSaved={setSaved} />
@@ -415,15 +368,6 @@ export const SettingsPage = () => {
                             onSaved={setSaved}
                         />
                     </Stack>
-                </Tabs.Panel>
-                <Tabs.Panel value="maintenance">
-                    <MaintenanceSettings onSaved={setSaved} />
-                </Tabs.Panel>
-                <Tabs.Panel value="kavita">
-                    <KavitaMigration />
-                </Tabs.Panel>
-                <Tabs.Panel value="version">
-                    <VersionSettings />
                 </Tabs.Panel>
             </Tabs>
         </Stack>

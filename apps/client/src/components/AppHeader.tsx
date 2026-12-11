@@ -15,7 +15,7 @@ import {
     Tooltip,
     UnstyledButton,
 } from '@mantine/core';
-import { IconActivity, IconInbox, IconSearch } from '@tabler/icons-react';
+import { IconActivity, IconSearch } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
@@ -23,68 +23,14 @@ import logo from '@/assets/logo.svg';
 import { DownloadIndicator } from '@/components/DownloadIndicator';
 import { ModeBadges } from '@/components/ModeBadges';
 import { UserAvatar } from '@/components/accounts/UserAvatar';
-import { NAV_ITEMS, navSection, useBottomNav } from '@/components/navigation';
-import {
-    DRAFTS_CHANGED,
-    type Task,
-    fetchPendingDrafts,
-    fetchTasks,
-} from '@/services/api';
+import { adminBadge, useAdminSummary } from '@/components/admin/adminSummary';
+import { navItems, navSection, useBottomNav } from '@/components/navigation';
+import { type Task, fetchTasks } from '@/services/api';
 import { useCurrentUser } from '@/services/auth';
 
-const REFRESH_MS = 60_000;
 // Tâches : suivies de près pendant qu'il y en a, sinon de temps en temps.
 const TASKS_ACTIVE_MS = 2_000;
 const TASKS_IDLE_MS = 15_000;
-
-/** Icône des brouillons, avec le nombre de séries en attente (admin). */
-const DraftsIndicator = () => {
-    const location = useLocation();
-    const [pending, setPending] = useState(0);
-
-    // À chaque changement de page (publication) et régulièrement.
-    useEffect(() => {
-        const load = () =>
-            fetchPendingDrafts()
-                .then(({ series }) => setPending(series))
-                .catch(() => undefined);
-        void load();
-        const timer = setInterval(() => void load(), REFRESH_MS);
-        window.addEventListener(DRAFTS_CHANGED, load);
-        return () => {
-            clearInterval(timer);
-            window.removeEventListener(DRAFTS_CHANGED, load);
-        };
-    }, [location.pathname]);
-
-    return (
-        <Tooltip
-            label={
-                pending
-                    ? `${pending} série${pending > 1 ? 's' : ''} en attente`
-                    : 'Brouillons'
-            }
-        >
-            <Indicator
-                label={pending}
-                size={18}
-                disabled={pending === 0}
-                offset={4}
-            >
-                <ActionIcon
-                    component={Link}
-                    to="/drafts"
-                    variant="subtle"
-                    color="gray"
-                    size="lg"
-                    aria-label="Brouillons"
-                >
-                    <IconInbox size={20} />
-                </ActionIcon>
-            </Indicator>
-        </Tooltip>
-    );
-};
 
 /** Icône des tâches de fond en cours (scan, compression…), pour l'admin. */
 const TasksIndicator = () => {
@@ -187,31 +133,55 @@ const TasksIndicator = () => {
     );
 };
 
-/** Liens de l'en-tête, sur un ordinateur (sinon : la barre d'onglets). */
+/**
+ * Liens de l'en-tête, sur un ordinateur (sinon : la barre d'onglets) ;
+ * « Admin » pour l'admin, avec le nombre de choses qui l'attendent.
+ */
 const HeaderLinks = () => {
     const { pathname } = useLocation();
+    const isAdmin = useCurrentUser().role === 'admin';
+    const badge = adminBadge(useAdminSummary(isAdmin));
+    const current = navSection(pathname);
     return (
         <Group gap={4} wrap="nowrap">
-            {NAV_ITEMS.filter((item) => item.to !== '/me').map((item) => (
-                <Button
-                    key={item.to}
-                    component={Link}
-                    to={item.to}
-                    variant={
-                        navSection(pathname) === item.to ? 'light' : 'subtle'
-                    }
-                    color={
-                        navSection(pathname) === item.to ? undefined : 'gray'
-                    }
-                    size="compact-md"
-                    fw={500}
-                    aria-current={
-                        navSection(pathname) === item.to ? 'page' : undefined
-                    }
-                >
-                    {item.label}
-                </Button>
-            ))}
+            {navItems(isAdmin)
+                .filter((item) => item.to !== '/me')
+                .map((item) => {
+                    const link = (
+                        <Button
+                            key={item.to}
+                            component={Link}
+                            to={item.to}
+                            variant={current === item.to ? 'light' : 'subtle'}
+                            color={current === item.to ? undefined : 'gray'}
+                            size="compact-md"
+                            fw={500}
+                            aria-current={
+                                current === item.to ? 'page' : undefined
+                            }
+                            aria-label={
+                                item.to === '/admin' && badge > 0
+                                    ? `${item.label} (${badge} à traiter)`
+                                    : undefined
+                            }
+                        >
+                            {item.label}
+                        </Button>
+                    );
+                    return item.to === '/admin' ? (
+                        <Indicator
+                            key={item.to}
+                            label={badge}
+                            size={16}
+                            offset={2}
+                            disabled={badge === 0}
+                        >
+                            {link}
+                        </Indicator>
+                    ) : (
+                        link
+                    );
+                })}
         </Group>
     );
 };
@@ -249,8 +219,8 @@ const SearchButton = () => {
 };
 
 /**
- * En-tête : logo, liens (ordinateur), recherche, téléchargements, tâches et
- * brouillons (admin), et l'avatar qui mène à « Moi » (ordinateur ; sinon
+ * En-tête : logo, liens (ordinateur), recherche, téléchargements, tâches
+ * (admin), et l'avatar qui mène à « Moi » (ordinateur ; sinon
  * l'onglet du bas).
  */
 export const AppHeader = () => {
@@ -281,7 +251,6 @@ export const AppHeader = () => {
                 <SearchButton />
                 <DownloadIndicator />
                 {user.role === 'admin' && <TasksIndicator />}
-                {user.role === 'admin' && <DraftsIndicator />}
                 {!bottomNav && (
                     <UnstyledButton component={Link} to="/me" aria-label="Moi">
                         <UserAvatar

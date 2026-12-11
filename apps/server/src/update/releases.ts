@@ -103,6 +103,22 @@ export class ReleaseChecker {
         return this.last;
     };
 
+    /**
+     * Dernier résultat connu, sans attendre GitHub (tableau de bord de
+     * l'admin, relu chaque minute) ; plus vieux que 15 min ou absent : une
+     * vérification part en arrière-plan, pour la fois suivante.
+     */
+    known = (): ReleaseCheck | undefined => {
+        if (!this.last || this.now() - this.last.checkedAt >= CHECK_TTL_MS) {
+            this.refreshing ??= this.check().finally(() => {
+                this.refreshing = undefined;
+            });
+        }
+        return this.last;
+    };
+
+    private refreshing?: Promise<ReleaseCheck>;
+
     private newerReleases = async (): Promise<Release[]> => {
         const response = await this.fetchFn(
             `https://api.github.com/repos/${this.repository}/releases?per_page=30`,

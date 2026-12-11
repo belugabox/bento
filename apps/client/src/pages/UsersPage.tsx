@@ -297,7 +297,7 @@ export const UsersPage = () => {
     return (
         <Stack>
             <Group justify="space-between">
-                <PageHeader back="/me" title="Comptes" />
+                <PageHeader back="/admin" title="Comptes" />
                 <Button
                     leftSection={<IconUserPlus size={16} />}
                     onClick={() => setInviting(true)}

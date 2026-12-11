@@ -54,12 +54,6 @@ describe('SettingsPage', () => {
             screen.getByRole('textbox', { name: 'Hauteur maximale des pages' }),
         );
         fireEvent.click(await screen.findByText(/Taille d’origine/));
-        fireEvent.change(
-            screen.getByRole('textbox', {
-                name: 'Scan automatique toutes les (minutes)',
-            }),
-            { target: { value: '0' } },
-        );
         fireEvent.click(screen.getByText('Sombre'));
         fireEvent.click(screen.getByLabelText('Sarcelle'));
         await act(async () => {
@@ -71,7 +65,6 @@ describe('SettingsPage', () => {
         expect(puts).toEqual([
             {
                 compression: { quality: 90, maxHeight: null },
-                scanIntervalMinutes: 0,
                 appearance: { colorScheme: 'dark', accent: 'teal' },
             },
         ]);
@@ -138,13 +131,10 @@ describe('SettingsPage', () => {
                 .getAttribute('aria-selected'),
         ).toBe('true');
 
-        fireEvent.click(screen.getByRole('tab', { name: 'Kavita' }));
-        await vi.waitFor(() =>
-            expect(
-                screen
-                    .getByRole('tab', { name: 'Kavita' })
-                    .getAttribute('aria-selected'),
-            ).toBe('true'),
-        );
+        // Maintenance, version et scan sont dans la page Système ; Kavita
+        // n'existe plus.
+        expect(
+            screen.getAllByRole('tab').map((tab) => tab.textContent),
+        ).toEqual(['Général', 'Classement', 'Fiches en ligne']);
     });
 });

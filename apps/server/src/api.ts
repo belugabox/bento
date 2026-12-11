@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
+import { createAdminRoutes } from './adminRoutes';
 import type { PageReader } from './archive/archive';
 import { NUMBER_FIELDS } from './archive/comicInfo';
 import { COMIC_INFO_FIELDS } from './archive/write';
@@ -100,7 +101,6 @@ import {
     sourcesText,
 } from './metadata/sourceLink';
 import type { Wikipedia } from './metadata/wikipedia';
-import { KavitaImport } from './migration/kavita';
 import { createSeriesFileRoutes } from './seriesFileRoutes';
 import { SettingsStore, settingsUpdateSchema } from './settings';
 import { createStatsRoutes } from './statsRoutes';
@@ -134,7 +134,6 @@ export type ApiDeps = {
     sheetRefresher?: SheetRefresher;
     /** Réglages de l'admin (valeurs par défaut si absents). */
     settings?: SettingsStore;
-    kavita?: KavitaImport;
     /** File des compressions (créée avec `files` si absente). */
     compression?: CompressionQueue;
     /** Pages réduites à la largeur d'un écran (à côté des couvertures). */
@@ -284,11 +283,6 @@ export const createApi = ({
         { mangaNews, bedetheque },
         settings,
         logger,
-    ),
-    // Base de Kavita envoyée pour la migration, à côté des couvertures.
-    kavita = new KavitaImport(
-        db,
-        path.join(path.dirname(coversPath), 'kavita'),
     ),
     compression = new CompressionQueue(
         files,
@@ -940,9 +934,11 @@ export const createApi = ({
             '/update',
             createUpdateRoutes({
                 current: { version, commit },
-                releases:
-                    updates.releases ??
-                    new ReleaseChecker('belugabox/bento', version),
+                // Le même que le tableau de bord de l'admin.
+                releases: (updates.releases ??= new ReleaseChecker(
+                    'belugabox/bento',
+                    version,
+                )),
                 updater: updates.updater,
                 restart: updates.restart,
                 busy: () => [
@@ -961,6 +957,21 @@ export const createApi = ({
                         label,
                     ),
                 logger,
+            }),
+        )
+        // Espace d'administration : ce qui attend l'admin, sauvegardes.
+        .route(
+            '/admin',
+            createAdminRoutes({
+                db,
+                files,
+                releases: (updates.releases ??= new ReleaseChecker(
+                    'belugabox/bento',
+                    version,
+                )),
+                backupsPath:
+                    updates.backupsPath ??
+                    path.join(path.dirname(coversPath), 'backups'),
             }),
         )
         // Suggestions (module à part).
@@ -1402,75 +1413,6 @@ export const createApi = ({
                 return c.json({ token, expiresAt });
             },
         )
-        // Migration depuis Kavita (admin) : sa base, puis l'import choisi.
-        .get('/migration/kavita', requireAdmin, async (c) =>
-            c.json(
-                (await kavita.hasFiles())
-                    ? { analysis: kavita.analyze() }
-                    : { analysis: null },
-            ),
-        )
-        .post('/migration/kavita', requireAdmin, async (c) => {
-            const body = await c.req.parseBody({ all: true });
-            const sent = [body.files ?? []].flat();
-            const files = await Promise.all(
-                sent
-                    .filter((f): f is File => f instanceof File)
-                    .map(async (f) => ({
-                        name: f.name,
-                        data: new Uint8Array(await f.arrayBuffer()),
-                    })),
-            );
-            await kavita.save(files);
-            return c.json({ analysis: kavita.analyze() });
-        })
-        .post(
-            '/migration/kavita/apply',
-            requireAdmin,
-            zValidator(
-                'json',
-                z.object({
-                    accounts: z.array(
-                        z.discriminatedUnion('action', [
-                            z.object({
-                                kavitaId: z.number().int(),
-                                action: z.literal('link'),
-                                userId: z.number().int(),
-                            }),
-                            z.object({
-                                kavitaId: z.number().int(),
-                                action: z.literal('create'),
-                                name: z.string().trim().min(1).max(100),
-                                maxAge: z
-                                    .number()
-                                    .int()
-                                    .min(0)
-                                    .max(18)
-                                    .nullable(),
-                            }),
-                            z.object({
-                                kavitaId: z.number().int(),
-                                action: z.literal('skip'),
-                            }),
-                        ]),
-                    ),
-                    addedDates: z.boolean(),
-                    readingTime: z.boolean(),
-                    estimatedSessions: z.boolean(),
-                    fillGaps: z.boolean().default(false),
-                }),
-            ),
-            async (c) => {
-                if (!(await kavita.hasFiles())) {
-                    throw badRequest('Envoie d’abord la base de Kavita');
-                }
-                return c.json(kavita.apply(c.req.valid('json')));
-            },
-        )
-        .delete('/migration/kavita', requireAdmin, async (c) => {
-            await kavita.clear();
-            return c.json({ ok: true as const });
-        })
         // Invitations à créer un compte (admin).
         .get('/invitations', requireAdmin, (c) => c.json(listInvitations(db)))
         .post(
