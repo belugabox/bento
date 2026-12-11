@@ -78,22 +78,32 @@ export const parseSeriesLists = (html: string): SeriesBlock[] => {
     return blocks;
 };
 
+/** Thème de l'index : clé `genreKey`, nom affiché et adresses. */
+export type ThemeEntry = { key: string; name: string; slugs: string[] };
+
 /**
- * Index des thèmes (`themes/`) : adresses par nom (clé `genreKey`). Un
- * même nom peut en avoir plusieurs (« guerre » : `guerre` et `guerre2`).
+ * Index des thèmes (`themes/`), dans l'ordre de la page. Un même nom peut
+ * avoir plusieurs adresses (« guerre » : `guerre` et `guerre2`).
  */
-export const parseThemeIndex = (html: string): Map<string, string[]> => {
+export const parseThemeList = (html: string): ThemeEntry[] => {
     const $ = cheerioLoad(html);
-    const themes = new Map<string, string[]>();
+    const themes = new Map<string, ThemeEntry>();
     $('a[href*="/themes/"]').each((_, link) => {
         const a = $(link);
         const slug = /\/themes\/([^/?#"]+)$/.exec(a.attr('href') ?? '')?.[1];
-        const key = genreKey(a.attr('title') ?? a.text());
+        const name = clean(a.attr('title') ?? a.text());
+        const key = genreKey(name);
         if (!slug || !key) return;
-        themes.set(key, [...new Set([...(themes.get(key) ?? []), slug])]);
+        const entry = themes.get(key) ?? { key, name, slugs: [] };
+        if (!entry.slugs.includes(slug)) entry.slugs.push(slug);
+        themes.set(key, entry);
     });
-    return themes;
+    return [...themes.values()];
 };
+
+/** Index des thèmes : adresses par nom (clé `genreKey`). */
+export const parseThemeIndex = (html: string): Map<string, string[]> =>
+    new Map(parseThemeList(html).map((theme) => [theme.key, theme.slugs]));
 
 /** Une page d'un thème (`themes/<slug>?page=N`) : ses mangas seulement. */
 export const parseThemePage = (html: string): ThemePage => {
@@ -137,4 +147,77 @@ export const parseThemePage = (html: string): ThemePage => {
         });
     });
     return { series, pages };
+};
+
+/** Auteur d'une fiche de série (`/auteur/<slug>`). */
+export type AuthorLink = { slug: string; name: string };
+
+/**
+ * Scénaristes et dessinateurs d'une fiche de série (pas les traducteurs),
+ * avec l'adresse de leur page.
+ */
+export const parseAuthorLinks = (html: string): AuthorLink[] => {
+    const $ = cheerioLoad(html);
+    const authors = new Map<string, AuthorLink>();
+    $('li.book-by2 a, li.book-by a').each((_, link) => {
+        const a = $(link);
+        const raw = /\/auteur\/([^/?#"]+)$/.exec(a.attr('href') ?? '')?.[1];
+        let slug = raw;
+        try {
+            slug = raw && decodeURIComponent(raw);
+        } catch {
+            // Adresse mal encodée : gardée telle quelle.
+        }
+        if (!slug || authors.has(slug)) return;
+        authors.set(slug, { slug, name: clean(a.text()) || slug });
+    });
+    return [...authors.values()];
+};
+
+/** Page d'un auteur : son nom et ses mangas. */
+export type AuthorPage = { name: string; series: ListedSeries[] };
+
+/**
+ * Page d'un auteur (`auteur/<slug>`) : ses mangas (blocs « … pour les
+ * manga » : scénariste, dessinateur), avec l'année de la bibliographie.
+ */
+export const parseAuthorPage = (html: string): AuthorPage => {
+    const $ = cheerioLoad(html);
+    const name = clean(
+        $('title')
+            .first()
+            .text()
+            .replace(/\s+-\s+Manga news\s*$/i, ''),
+    );
+    const years = new Map<string, number>();
+    $('table.authBiblio tr').each((_, row) => {
+        const year = Number(clean($(row).find('td').first().text()));
+        if (!year) return;
+        $(row)
+            .find('a[href*="/serie/"]')
+            .each((_, link) => {
+                const id = seriesIdOf($(link).attr('href'));
+                if (id && !years.has(id)) years.set(id, year);
+            });
+    });
+    const series = new Map<string, ListedSeries>();
+    $('.section-block')
+        .filter((_, block) =>
+            /pour les manga/i.test($(block).find('h3').first().text()),
+        )
+        .find('.serieVolumesImgBlock a[href*="/serie/"]')
+        .each((_, link) => {
+            const a = $(link);
+            const id = seriesIdOf(a.attr('href'));
+            const title = clean(a.attr('title') ?? '');
+            if (!id || !title || series.has(id)) return;
+            const year = years.get(id);
+            series.set(id, {
+                id,
+                title,
+                coverUrl: absolute(a.find('img').attr('src')),
+                ...(year && { year }),
+            });
+        });
+    return { name, series: [...series.values()] };
 };

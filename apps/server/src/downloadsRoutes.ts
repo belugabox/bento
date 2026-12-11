@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import { type AuthEnv, requireAdmin } from './auth/routes';
-import type { Discovery } from './downloads/discover';
+import { DISCOVER_LIMITS, type Discovery } from './downloads/discover';
 import type { Downloads } from './downloads/downloads';
 import { METADATA_SOURCES, isSourceId } from './metadata/sourceLink';
 import { badRequest } from './tools/errors';
@@ -136,6 +136,60 @@ export const createDownloadsRoutes = (
                     service();
                     if (!discovery) throw badRequest(NOT_CONFIGURED);
                     discovery.saveTypes(c.req.valid('json').types);
+                    return c.json(discovery.view());
+                },
+            )
+            // Thèmes suivis, séries par thème, auteurs de la famille.
+            .put(
+                '/discover/options',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({
+                        themes: z
+                            .array(z.string().min(1).max(100))
+                            .max(DISCOVER_LIMITS.themes)
+                            .nullable()
+                            .optional(),
+                        familyThemes: z
+                            .number()
+                            .int()
+                            .min(0)
+                            .max(DISCOVER_LIMITS.themes)
+                            .optional(),
+                        themeSeries: z
+                            .number()
+                            .int()
+                            .min(DISCOVER_LIMITS.themeSeries.min)
+                            .max(DISCOVER_LIMITS.themeSeries.max)
+                            .optional(),
+                        authors: z
+                            .number()
+                            .int()
+                            .min(0)
+                            .max(DISCOVER_LIMITS.authors)
+                            .optional(),
+                    }),
+                ),
+                (c) => {
+                    service();
+                    if (!discovery) throw badRequest(NOT_CONFIGURED);
+                    discovery.saveOptions(c.req.valid('json'));
+                    return c.json(discovery.view());
+                },
+            )
+            // « Vérifier maintenant » : une série cherchée tout de suite.
+            .post(
+                '/discover/check',
+                requireAdmin,
+                zValidator(
+                    'json',
+                    z.object({ key: z.string().min(1).max(300) }),
+                ),
+                async (c) => {
+                    service();
+                    if (!discovery) throw badRequest(NOT_CONFIGURED);
+                    await discovery.checkNow(c.req.valid('json').key);
                     return c.json(discovery.view());
                 },
             )

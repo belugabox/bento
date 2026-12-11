@@ -1,9 +1,10 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { classify, genreKey } from '../classification';
 import type { Db } from '../db';
 import {
     discoverChecks,
+    downloads as downloadsTable,
     readProgress,
     series,
     settings as settingsTable,
@@ -12,21 +13,24 @@ import {
 import { genreCatalog } from '../library/genres';
 import type { MangaNews } from '../metadata/mangaNews';
 import {
+    type AuthorLink,
     type ListedSeries,
     type SeriesBlock,
+    type ThemeEntry,
     parseSeriesLists,
-    parseThemeIndex,
+    parseThemeList,
     parseThemePage,
 } from '../metadata/mangaNewsLists';
 import { seriesNameKey } from '../metadata/seriesNames';
 import { parseSources } from '../metadata/sourceLink';
-import { RefusedError } from '../tools/errors';
+import { RefusedError, badRequest } from '../tools/errors';
 import type { Logger } from '../tools/logger';
 import { type Availability, type Downloads, bareSeriesKey } from './downloads';
+import { parseRelease } from './releaseNames';
 
-// « Découvrir » : séries populaires, incontournables et mieux notées des
-// thèmes que la famille lit le plus (Manga-news), que Bento n'a pas, et ce
-// que les indexeurs en ont.
+// « Découvrir » : séries populaires, incontournables, mieux notées des
+// thèmes que la famille lit le plus et autres séries de ses auteurs
+// (Manga-news), que Bento n'a pas, et ce que les indexeurs en ont.
 
 const LISTS_KEY = 'discoverLists';
 /** Listes relues une fois par jour. */
@@ -39,45 +43,101 @@ const LISTS_RETRY_MS = 60 * 60_000;
  * Le contrôle anti-robot n'est jamais contourné.
  */
 export const LISTS_RETRIES_MS = [1, 3, 6].map((hours) => hours * 60 * 60_000);
+/**
+ * Thèmes ou auteurs ajoutés par les options : lus sans attendre le
+ * lendemain, mais pas plus d'une fois toutes les 10 minutes.
+ */
+export const PARTIAL_PAUSE_MS = 10 * 60_000;
 /** Pause entre deux pages de Manga-news. */
 const PAGE_PAUSE_MS = 3_000;
-/** Thèmes de la famille : les plus lus, 5. */
-export const FAMILY_THEMES = 5;
 /** Pages lues par thème (10 séries chacune), triées ensuite par note. */
 const THEME_PAGES = 3;
-/** Séries montrées par thème. */
-export const THEME_SERIES = 10;
+/** Séries gardées par auteur. */
+const AUTHOR_SERIES = 10;
 /** Une série vérifiée de nouveau sur les indexeurs au bout de 14 jours. */
 export const CHECK_AGAIN_MS = 14 * 24 * 60 * 60_000;
 /** Après un échec de Prowlarr, pause d'une heure. */
 export const CHECK_PAUSE_MS = 60 * 60_000;
 const TICK_MS = 60_000;
 const TYPES_KEY = 'discoverTypes';
+const OPTIONS_KEY = 'discoverOptions';
 /** Types des listes montrés tant que l'admin n'en a pas choisi d'autres. */
 export const DEFAULT_DISCOVER_TYPES = ['Seinen', 'Shonen', 'Shojo', 'Manhwa'];
 
-type ThemeList = { name: string; series: ListedSeries[] };
+/** Ce que l'admin règle dans « Découvrir ». */
+export type DiscoverOptions = {
+    /** Thèmes suivis (clés `genreKey`) ; null : ceux que lit la famille. */
+    themes: string[] | null;
+    /** Thèmes de la famille suivis, quand `themes` est null. */
+    familyThemes: number;
+    /** Séries montrées par thème (30 au plus : 3 pages lues). */
+    themeSeries: number;
+    /** Auteurs des séries lues par la famille suivis (0 : aucun). */
+    authors: number;
+};
+
+export const DEFAULT_DISCOVER_OPTIONS: DiscoverOptions = {
+    themes: null,
+    familyThemes: 5,
+    themeSeries: 10,
+    authors: 5,
+};
+
+/** Limites des options (aussi celles de la route). */
+export const DISCOVER_LIMITS = {
+    themes: 10,
+    themeSeries: { min: 5, max: 30 },
+    authors: 10,
+} as const;
+
+type ThemeList = { key?: string; name: string; series: ListedSeries[] };
+
+/** Un auteur suivi : ses mangas, et la série lue qui l'a fait suivre. */
+type AuthorList = {
+    slug: string;
+    name: string;
+    /** Série de Bento lue par la famille (« Gantz »). */
+    from: string;
+    series: ListedSeries[];
+};
 
 /** Listes lues, gardées dans `settings`. */
 type SavedLists = {
     fetchedAt: number;
     popular: SeriesBlock[];
     mustRead: SeriesBlock[];
+    /** Index des thèmes (absent des listes lues avant le 11 décembre). */
+    themeIndex?: ThemeEntry[];
     themes: ThemeList[];
+    authors?: AuthorList[];
+    /** Auteurs demandés à la dernière lecture. */
+    authorsWanted?: number;
+    /** Auteurs des fiches Manga-news lues par la famille (ne changent pas). */
+    seriesAuthors?: Record<string, AuthorLink[]>;
+};
+
+/** Pourquoi une série est proposée. */
+export type DiscoverReason = {
+    kind: 'popular' | 'must-read' | 'theme' | 'author';
+    /** Type (« Seinen »), thème (« survivre ») ou auteur. */
+    title: string;
+    /** Auteur : la série lue par la famille. */
+    from?: string;
 };
 
 export type DiscoverSeries = ListedSeries & {
     key: string;
     /** null : pas encore cherchée sur les indexeurs. */
     availability: (Availability & { checkedAt: number }) | null;
+    /** Listes où elle est, dans leur ordre (une seule carte par série). */
+    reasons: DiscoverReason[];
+    /** Un torrent de la série est déjà dans « Envoyés ». */
+    sent: boolean;
 };
 
-export type DiscoverSection = {
-    kind: 'popular' | 'must-read' | 'theme';
-    /** Type (« Seinen ») ou thème (« survivre »). */
-    title: string;
-    series: DiscoverSeries[];
-    /** Séries de la liste déjà dans Bento (non montrées). */
+/** Une liste lue : séries proposées, et celles déjà dans Bento. */
+export type DiscoverList = DiscoverReason & {
+    count: number;
     inBento: number;
 };
 
@@ -88,7 +148,9 @@ export type DiscoverView = {
     error: string | null;
     /** Après un échec : prochain essai de lecture des listes (ms). */
     retryAt: number | null;
-    sections: DiscoverSection[];
+    /** Séries à proposer, sans doublons, dans l'ordre des listes. */
+    series: DiscoverSeries[];
+    lists: DiscoverList[];
     checks: { done: number; remaining: number; pausedUntil: number | null };
     /**
      * Types des listes Populaires et Incontournables (« Seinen »,
@@ -96,9 +158,45 @@ export type DiscoverView = {
      * choisis sont montrés et cherchés sur les indexeurs.
      */
     types: { name: string; selected: boolean; count: number }[];
+    options: DiscoverOptions;
+    /** Thèmes de Manga-news, ceux lus par la famille d'abord. */
+    themes: { key: string; name: string; family: boolean; followed: boolean }[];
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const clamp = (value: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, Math.round(value)));
+
+/** Options valides, celles par défaut pour ce qui manque. */
+export const normalizeOptions = (value: unknown): DiscoverOptions => {
+    const given = (value ?? {}) as Partial<DiscoverOptions>;
+    const number = (
+        field: 'familyThemes' | 'themeSeries' | 'authors',
+        min: number,
+        max: number,
+    ) =>
+        typeof given[field] === 'number'
+            ? clamp(given[field], min, max)
+            : DEFAULT_DISCOVER_OPTIONS[field];
+    return {
+        themes: Array.isArray(given.themes)
+            ? [...new Set(given.themes.map(genreKey).filter(Boolean))].slice(
+                  0,
+                  DISCOVER_LIMITS.themes,
+              )
+            : null,
+        familyThemes: number('familyThemes', 0, DISCOVER_LIMITS.themes),
+        themeSeries: number(
+            'themeSeries',
+            DISCOVER_LIMITS.themeSeries.min,
+            DISCOVER_LIMITS.themeSeries.max,
+        ),
+        authors: number('authors', 0, DISCOVER_LIMITS.authors),
+    };
+};
+
+const themeKeyOf = (theme: ThemeList) => theme.key ?? genreKey(theme.name);
 
 export class Discovery {
     private timer?: NodeJS.Timeout;
@@ -112,7 +210,10 @@ export class Discovery {
 
     constructor(
         private readonly db: Db,
-        private readonly mangaNews: Pick<MangaNews, 'page'>,
+        private readonly mangaNews: Pick<
+            MangaNews,
+            'page' | 'authorsOf' | 'author'
+        >,
         private readonly downloads: Pick<Downloads, 'availability' | 'hidden'>,
         private readonly logger: Logger,
         private readonly options: {
@@ -123,15 +224,37 @@ export class Discovery {
 
     private now = () => (this.options.now ?? Date.now)();
 
+    // --- Réglages ---------------------------------------------------------
+
+    private setting = (key: string) =>
+        this.db
+            .select()
+            .from(settingsTable)
+            .where(eq(settingsTable.key, key))
+            .get()?.value;
+
+    private store = (key: string, value: unknown) =>
+        this.db
+            .insert(settingsTable)
+            .values({ key, value })
+            .onConflictDoUpdate({ target: settingsTable.key, set: { value } })
+            .run();
+
+    discoverOptions = (): DiscoverOptions =>
+        normalizeOptions(this.setting(OPTIONS_KEY));
+
+    /** Enregistre les options ; un thème ou auteur ajouté est lu bientôt. */
+    saveOptions = (options: Partial<DiscoverOptions>) => {
+        this.store(
+            OPTIONS_KEY,
+            normalizeOptions({ ...this.discoverOptions(), ...options }),
+        );
+    };
+
     // --- Listes -----------------------------------------------------------
 
     private saved = (): SavedLists | undefined => {
-        const row = this.db
-            .select()
-            .from(settingsTable)
-            .where(eq(settingsTable.key, LISTS_KEY))
-            .get();
-        const value = row?.value as SavedLists | undefined;
+        const value = this.setting(LISTS_KEY) as SavedLists | undefined;
         return value && typeof value.fetchedAt === 'number' ? value : undefined;
     };
 
@@ -169,69 +292,190 @@ export class Discovery {
             .map(([key, { name }]) => ({ key, name }));
     };
 
+    /**
+     * Séries lues par la famille qui ont une fiche Manga-news, les plus
+     * lues d'abord (lecteurs, puis tomes finis) : leurs auteurs sont suivis.
+     */
+    familySeries = () =>
+        this.db
+            .select({
+                name: series.name,
+                sources: series.sources,
+            })
+            .from(readProgress)
+            .innerJoin(volumes, eq(volumes.id, readProgress.volumeId))
+            .innerJoin(series, eq(series.id, volumes.seriesId))
+            .where(eq(readProgress.completed, true))
+            .groupBy(series.id)
+            .orderBy(
+                desc(sql`count(distinct ${readProgress.userId})`),
+                desc(sql`count(*)`),
+            )
+            .all()
+            .flatMap((row) => {
+                const link = parseSources(row.sources).find(
+                    (l) => l.site === 'manga-news',
+                );
+                return link ? [{ name: row.name, id: link.id }] : [];
+            });
+
+    /** Thèmes suivis : ceux choisis, sinon les plus lus par la famille. */
+    private wantedThemes = (lists: SavedLists | undefined) => {
+        const options = this.discoverOptions();
+        const index = lists?.themeIndex;
+        const known = (key: string) =>
+            !index || index.some((theme) => theme.key === key);
+        if (options.themes) return options.themes.filter(known);
+        return this.familyThemes()
+            .map((theme) => theme.key)
+            .filter(known)
+            .slice(0, options.familyThemes);
+    };
+
+    private pause = () => sleep(this.options.pagePauseMs ?? PAGE_PAUSE_MS);
+
     private page = async (path: string) => {
         const html = await this.mangaNews.page(path, { retry: true });
-        await sleep(this.options.pagePauseMs ?? PAGE_PAUSE_MS);
+        await this.pause();
         return html ?? '';
     };
 
-    /** Relit les listes de Manga-news (une page toutes les 3 s). */
-    refreshLists = async () => {
+    /** Les 3 premières pages d'un thème, triées par note. */
+    private readTheme = async (entry: ThemeEntry): Promise<ThemeList> => {
+        const found = new Map<string, ListedSeries>();
+        let read = 0;
+        for (const slug of entry.slugs) {
+            for (let number = 1; read < THEME_PAGES; number++) {
+                const page = parseThemePage(
+                    await this.page(
+                        number === 1
+                            ? `themes/${slug}`
+                            : `themes/${slug}?page=${number}`,
+                    ),
+                );
+                read++;
+                for (const item of page.series) {
+                    if (!found.has(item.id)) found.set(item.id, item);
+                }
+                if (number >= page.pages) break;
+            }
+        }
+        return {
+            key: entry.key,
+            name: entry.name,
+            series: [...found.values()].sort(
+                (a, b) => (b.rating ?? 0) - (a.rating ?? 0),
+            ),
+        };
+    };
+
+    /**
+     * Auteurs des séries les plus lues par la famille, `wanted` au plus.
+     * Les auteurs d'une fiche sont lus une fois pour toutes ; la page d'un
+     * auteur déjà suivi (`kept`) n'est pas relue.
+     */
+    private readAuthors = async (
+        wanted: number,
+        seriesAuthors: Record<string, AuthorLink[]>,
+        kept: AuthorList[],
+    ) => {
+        const authors: AuthorList[] = [];
+        const seen = new Set<string>();
+        // Fiches lues au plus deux fois le nombre d'auteurs voulus.
+        let sheetsRead = 0;
+        for (const read of this.familySeries()) {
+            if (authors.length >= wanted) break;
+            let links = seriesAuthors[read.id];
+            if (!links) {
+                if (sheetsRead >= wanted * 2) break;
+                sheetsRead++;
+                links = await this.mangaNews.authorsOf(read.id, {
+                    retry: true,
+                });
+                await this.pause();
+                seriesAuthors[read.id] = links;
+            }
+            for (const link of links) {
+                if (authors.length >= wanted || seen.has(link.slug)) continue;
+                seen.add(link.slug);
+                const known = kept.find((author) => author.slug === link.slug);
+                if (known) {
+                    authors.push({ ...known, from: read.name });
+                    continue;
+                }
+                const page = await this.mangaNews.author(link.slug, {
+                    retry: true,
+                });
+                await this.pause();
+                authors.push({
+                    slug: link.slug,
+                    name: page?.name || link.name,
+                    from: read.name,
+                    series: (page?.series ?? []).slice(0, AUTHOR_SERIES),
+                });
+            }
+        }
+        return authors;
+    };
+
+    /**
+     * Relit les listes de Manga-news (une page toutes les 3 s). `partial` :
+     * seulement les thèmes et auteurs suivis qui manquent (options changées).
+     */
+    refreshLists = async ({ partial = false } = {}) => {
         if (this.refreshing) return;
+        const before = this.saved();
+        const reuse = partial && before ? before : undefined;
         this.refreshing = true;
         this.lastAttemptAt = this.now();
         try {
-            const popular = parseSeriesLists(
-                await this.page('manga-populaires/'),
-            );
-            const mustRead = parseSeriesLists(
-                await this.page('incontournable'),
-            );
-            const index = parseThemeIndex(await this.page('themes/'));
+            const popular =
+                reuse?.popular ??
+                parseSeriesLists(await this.page('manga-populaires/'));
+            const mustRead =
+                reuse?.mustRead ??
+                parseSeriesLists(await this.page('incontournable'));
+            const themeIndex =
+                reuse?.themeIndex ?? parseThemeList(await this.page('themes/'));
             const themes: ThemeList[] = [];
-            for (const theme of this.familyThemes()) {
-                if (themes.length >= FAMILY_THEMES) break;
-                const slugs = index.get(theme.key);
-                if (!slugs) continue;
-                const found = new Map<string, ListedSeries>();
-                let read = 0;
-                for (const slug of slugs) {
-                    for (let number = 1; read < THEME_PAGES; number++) {
-                        const page = parseThemePage(
-                            await this.page(
-                                number === 1
-                                    ? `themes/${slug}`
-                                    : `themes/${slug}?page=${number}`,
-                            ),
-                        );
-                        read++;
-                        for (const item of page.series) {
-                            if (!found.has(item.id)) found.set(item.id, item);
-                        }
-                        if (number >= page.pages) break;
-                    }
-                }
-                themes.push({
-                    name: theme.name,
-                    series: [...found.values()].sort(
-                        (a, b) => (b.rating ?? 0) - (a.rating ?? 0),
-                    ),
-                });
-            }
-            const lists: SavedLists = {
-                fetchedAt: this.now(),
+            for (const key of this.wantedThemes({
+                fetchedAt: 0,
                 popular,
                 mustRead,
+                themeIndex,
+                themes: [],
+            })) {
+                const kept = reuse?.themes.find(
+                    (theme) => themeKeyOf(theme) === key,
+                );
+                const entry = themeIndex.find((theme) => theme.key === key);
+                if (kept) themes.push(kept);
+                else if (entry) themes.push(await this.readTheme(entry));
+            }
+            const seriesAuthors = { ...(before?.seriesAuthors ?? {}) };
+            const wantedAuthors = this.discoverOptions().authors;
+            const authors =
+                reuse?.authors && (reuse.authorsWanted ?? 0) >= wantedAuthors
+                    ? reuse.authors
+                    : await this.readAuthors(
+                          wantedAuthors,
+                          seriesAuthors,
+                          reuse?.authors ?? [],
+                      );
+            const lists: SavedLists = {
+                fetchedAt: reuse?.fetchedAt ?? this.now(),
+                popular,
+                mustRead,
+                themeIndex,
                 themes,
+                authors,
+                authorsWanted: Math.max(
+                    wantedAuthors,
+                    reuse?.authorsWanted ?? 0,
+                ),
+                seriesAuthors,
             };
-            this.db
-                .insert(settingsTable)
-                .values({ key: LISTS_KEY, value: lists })
-                .onConflictDoUpdate({
-                    target: settingsTable.key,
-                    set: { value: lists },
-                })
-                .run();
+            this.store(LISTS_KEY, lists);
             this.error = null;
             this.failures = 0;
         } catch (error) {
@@ -248,17 +492,21 @@ export class Discovery {
         }
     };
 
+    /** Thèmes ou auteurs suivis absents des listes gardées. */
+    private needsPartial = (lists: SavedLists | undefined) => {
+        if (!lists) return false;
+        const have = new Set(lists.themes.map(themeKeyOf));
+        if (this.wantedThemes(lists).some((key) => !have.has(key))) return true;
+        return (lists.authorsWanted ?? 0) < this.discoverOptions().authors;
+    };
+
     // --- Types montrés --------------------------------------------------------
 
     /** Types choisis par l'admin (sinon ceux par défaut). */
     selectedTypes = (): string[] => {
-        const row = this.db
-            .select()
-            .from(settingsTable)
-            .where(eq(settingsTable.key, TYPES_KEY))
-            .get();
-        return Array.isArray(row?.value)
-            ? (row.value as string[])
+        const value = this.setting(TYPES_KEY);
+        return Array.isArray(value)
+            ? (value as string[])
             : DEFAULT_DISCOVER_TYPES;
     };
 
@@ -266,14 +514,7 @@ export class Discovery {
         const unique = [
             ...new Map(types.map((type) => [genreKey(type), type])).values(),
         ];
-        this.db
-            .insert(settingsTable)
-            .values({ key: TYPES_KEY, value: unique })
-            .onConflictDoUpdate({
-                target: settingsTable.key,
-                set: { value: unique },
-            })
-            .run();
+        this.store(TYPES_KEY, unique);
     };
 
     /** Types des listes, avec le nombre de séries à proposer de chacun. */
@@ -301,6 +542,28 @@ export class Discovery {
             selected,
             count: ids.size,
         }));
+    };
+
+    /** Thèmes de l'index, ceux de la famille d'abord, puis par nom. */
+    private themesOf = (lists: SavedLists) => {
+        const family = this.familyThemes().map((theme) => theme.key);
+        const followed = new Set(this.wantedThemes(lists));
+        const rank = (key: string) => {
+            const index = family.indexOf(key);
+            return index < 0 ? family.length : index;
+        };
+        return (lists.themeIndex ?? [])
+            .map((theme) => ({
+                key: theme.key,
+                name: theme.name,
+                family: family.includes(theme.key),
+                followed: followed.has(theme.key),
+            }))
+            .sort(
+                (a, b) =>
+                    rank(a.key) - rank(b.key) ||
+                    a.name.localeCompare(b.name, 'fr'),
+            );
     };
 
     // --- Séries montrées ----------------------------------------------------
@@ -333,55 +596,117 @@ export class Discovery {
                   : null;
     };
 
-    /** Sections montrées : les séries que Bento n'a pas, par liste. */
+    /** Listes montrées : les séries que Bento n'a pas, par liste. */
     private sections = (lists: SavedLists) => {
         const stateOf = this.known();
-        const sections: {
-            kind: DiscoverSection['kind'];
-            title: string;
-            series: ListedSeries[];
-            inBento: number;
-        }[] = [];
+        const options = this.discoverOptions();
+        const sections: (DiscoverList & { series: ListedSeries[] })[] = [];
         const add = (
-            kind: DiscoverSection['kind'],
-            title: string,
+            reason: DiscoverReason,
             items: ListedSeries[],
             limit?: number,
         ) => {
             const states = items.map(stateOf);
             const missing = items.filter((_, index) => states[index] === null);
+            const shown = limit ? missing.slice(0, limit) : missing;
             sections.push({
-                kind,
-                title,
-                series: limit ? missing.slice(0, limit) : missing,
+                ...reason,
+                series: shown,
+                count: shown.length,
                 inBento: states.filter((state) => state === 'bento').length,
             });
         };
         const selected = new Set(this.selectedTypes().map(genreKey));
         for (const block of lists.popular) {
             if (selected.has(genreKey(block.type)))
-                add('popular', block.type, block.series);
+                add({ kind: 'popular', title: block.type }, block.series);
         }
         for (const block of lists.mustRead) {
             if (selected.has(genreKey(block.type)))
-                add('must-read', block.type, block.series);
+                add({ kind: 'must-read', title: block.type }, block.series);
         }
+        const wanted = new Set(this.wantedThemes(lists));
         for (const theme of lists.themes) {
-            add('theme', theme.name, theme.series, THEME_SERIES);
+            if (!wanted.has(themeKeyOf(theme))) continue;
+            add(
+                { kind: 'theme', title: theme.name },
+                theme.series,
+                options.themeSeries,
+            );
+        }
+        for (const author of (lists.authors ?? []).slice(0, options.authors)) {
+            add(
+                { kind: 'author', title: author.name, from: author.from },
+                author.series,
+            );
         }
         return sections;
     };
 
-    /** Séries à chercher sur les indexeurs, dans l'ordre des listes. */
-    private toCheck = (lists: SavedLists) => {
-        const seen = new Map<string, string>();
-        for (const section of this.sections(lists)) {
+    /** Séries à proposer, une fois chacune, avec toutes leurs raisons. */
+    private merged = (lists: SavedLists) => {
+        const sections = this.sections(lists);
+        const byKey = new Map<
+            string,
+            ListedSeries & { key: string; reasons: DiscoverReason[] }
+        >();
+        for (const section of sections) {
+            const reason: DiscoverReason = {
+                kind: section.kind,
+                title: section.title,
+                ...(section.from && { from: section.from }),
+            };
             for (const item of section.series) {
                 const key = seriesNameKey(item.title);
-                if (key && !seen.has(key)) seen.set(key, item.title);
+                if (!key) continue;
+                const entry = byKey.get(key);
+                if (!entry) {
+                    byKey.set(key, { ...item, key, reasons: [reason] });
+                    continue;
+                }
+                // Ce que chaque liste dit de plus (tomes, note, année…).
+                const fields = entry as Record<string, unknown>;
+                for (const [field, value] of Object.entries(item)) {
+                    if (fields[field] === undefined) fields[field] = value;
+                }
+                if (
+                    !entry.reasons.some(
+                        (r) =>
+                            r.kind === reason.kind && r.title === reason.title,
+                    )
+                ) {
+                    entry.reasons.push(reason);
+                }
             }
         }
-        return seen;
+        return {
+            items: [...byKey.values()],
+            lists: sections.map(
+                ({ series: _items, ...list }): DiscoverList => list,
+            ),
+        };
+    };
+
+    /** Séries dont un torrent est déjà envoyé (fiche ou nom du torrent). */
+    private sentTest = () => {
+        const ids = new Set<string>();
+        const keys = new Set<string>();
+        for (const row of this.db
+            .select({
+                name: downloadsTable.name,
+                sources: downloadsTable.sources,
+            })
+            .from(downloadsTable)
+            .all()) {
+            for (const link of parseSources(row.sources)) {
+                if (link.site === 'manga-news') ids.add(link.id.toLowerCase());
+            }
+            const name = parseRelease(row.name).series;
+            if (name) keys.add(bareSeriesKey(name));
+        }
+        return (item: ListedSeries) =>
+            ids.has(item.id.toLowerCase()) ||
+            keys.has(bareSeriesKey(item.title));
     };
 
     private checksOf = (keys: string[]) =>
@@ -398,94 +723,108 @@ export class Discovery {
 
     view = (): DiscoverView => {
         const lists = this.saved();
-        if (this.started && this.isStale(lists)) void this.tick();
+        if (this.started && (this.isStale(lists) || this.partialDue(lists))) {
+            void this.tick();
+        }
+        const options = this.discoverOptions();
         if (!lists) {
             return {
                 fetchedAt: null,
                 refreshing: this.refreshing,
                 error: this.error,
                 retryAt: this.retryAt(),
-                sections: [],
+                series: [],
+                lists: [],
                 checks: { done: 0, remaining: 0, pausedUntil: null },
                 types: [],
+                options,
+                themes: [],
             };
         }
-        const sections = this.sections(lists);
-        const wanted = this.toCheck(lists);
-        const checks = this.checksOf([...wanted.keys()]);
+        const { items, lists: summary } = this.merged(lists);
+        const checks = this.checksOf(items.map((item) => item.key));
         const due = this.now() - CHECK_AGAIN_MS;
-        const remaining = [...wanted.keys()].filter(
-            (key) => (checks.get(key)?.checkedAt.getTime() ?? 0) <= due,
+        const remaining = items.filter(
+            (item) => (checks.get(item.key)?.checkedAt.getTime() ?? 0) <= due,
         ).length;
+        const sent = this.sentTest();
         return {
             fetchedAt: lists.fetchedAt,
             refreshing: this.refreshing,
             error: this.error,
             retryAt: this.retryAt(),
-            sections: sections.map((section) => ({
-                ...section,
-                series: section.series.map((item) => {
-                    const key = seriesNameKey(item.title);
-                    const check = checks.get(key);
-                    return {
-                        ...item,
-                        key,
-                        availability: check?.result
-                            ? {
-                                  ...check.result,
-                                  checkedAt: check.checkedAt.getTime(),
-                              }
-                            : null,
-                    };
-                }),
-            })),
+            series: items.map((item) => {
+                const check = checks.get(item.key);
+                return {
+                    ...item,
+                    availability: check?.result
+                        ? {
+                              ...check.result,
+                              checkedAt: check.checkedAt.getTime(),
+                          }
+                        : null,
+                    sent: sent(item),
+                };
+            }),
+            lists: summary,
             checks: {
-                done: wanted.size - remaining,
+                done: items.length - remaining,
                 remaining,
                 pausedUntil:
                     this.pausedUntil > this.now() ? this.pausedUntil : null,
             },
             types: this.typesOf(lists),
+            options,
+            themes: this.themesOf(lists),
         };
     };
 
-    // --- File des vérifications ---------------------------------------------
+    // --- Vérifications sur les indexeurs ------------------------------------
+
+    private checkOne = async (key: string, name: string) => {
+        const result = await this.downloads.availability(name);
+        const row = { key, name, checkedAt: new Date(this.now()), result };
+        this.db
+            .insert(discoverChecks)
+            .values(row)
+            .onConflictDoUpdate({ target: discoverChecks.key, set: row })
+            .run();
+    };
 
     /** Cherche sur les indexeurs la prochaine série à vérifier. */
     checkNext = async () => {
         const lists = this.saved();
         if (!lists || this.checking || this.pausedUntil > this.now()) return;
-        const wanted = this.toCheck(lists);
-        const checks = this.checksOf([...wanted.keys()]);
+        const { items } = this.merged(lists);
+        const checks = this.checksOf(items.map((item) => item.key));
         const due = this.now() - CHECK_AGAIN_MS;
-        const next = [...wanted].find(
-            ([key]) => (checks.get(key)?.checkedAt.getTime() ?? 0) <= due,
+        const next = items.find(
+            (item) => (checks.get(item.key)?.checkedAt.getTime() ?? 0) <= due,
         );
         if (!next) return;
-        const [key, name] = next;
         this.checking = true;
         try {
-            const result = await this.downloads.availability(name);
-            const row = {
-                key,
-                name,
-                checkedAt: new Date(this.now()),
-                result,
-            };
-            this.db
-                .insert(discoverChecks)
-                .values(row)
-                .onConflictDoUpdate({ target: discoverChecks.key, set: row })
-                .run();
+            await this.checkOne(next.key, next.title);
         } catch (error) {
             this.pausedUntil = this.now() + CHECK_PAUSE_MS;
             this.logger.warn(
-                `Découvrir, ${name} : ${(error as Error).message} (pause d'une heure)`,
+                `Découvrir, ${next.title} : ${(error as Error).message} (pause d'une heure)`,
             );
         } finally {
             this.checking = false;
         }
     };
+
+    /** « Vérifier maintenant » : une série cherchée tout de suite. */
+    checkNow = async (key: string) => {
+        const lists = this.saved();
+        const item =
+            lists && this.merged(lists).items.find((i) => i.key === key);
+        if (!item) throw badRequest('Série absente de « Découvrir »');
+        await this.checkOne(item.key, item.title);
+    };
+
+    // --- Rythme ---------------------------------------------------------------
 
     private retryDelay = () =>
         this.failures === 0
@@ -503,9 +842,20 @@ export class Discovery {
         (!lists || this.now() - lists.fetchedAt > LISTS_MAX_AGE_MS) &&
         this.now() - this.lastAttemptAt > this.retryDelay();
 
-    /** Listes relues une fois par jour, une série vérifiée par minute. */
+    private partialDue = (lists: SavedLists | undefined) =>
+        this.needsPartial(lists) &&
+        this.now() - this.lastAttemptAt >
+            (this.failures > 0 ? this.retryDelay() : PARTIAL_PAUSE_MS);
+
+    /**
+     * Listes relues une fois par jour (thèmes et auteurs ajoutés : sans
+     * attendre), une série vérifiée par minute.
+     */
     tick = async () => {
-        if (this.isStale(this.saved())) await this.refreshLists();
+        const lists = this.saved();
+        if (this.isStale(lists)) await this.refreshLists();
+        else if (this.partialDue(lists))
+            await this.refreshLists({ partial: true });
         else await this.checkNext();
     };
 

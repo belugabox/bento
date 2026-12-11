@@ -3,6 +3,7 @@ import { type CheerioAPI, load as cheerioLoad } from 'cheerio';
 import { genreKey } from '../classification';
 import { type AgeRating, ratingForAge } from '../library/ageRating';
 import { badGateway, badRequest, notFound, refused } from '../tools/errors';
+import { parseAuthorLinks, parseAuthorPage } from './mangaNewsLists';
 import {
     type SeriesRating,
     mangaNewsSeriesUrl,
@@ -361,6 +362,27 @@ export class MangaNews {
             throw badRequest('Page Manga-news invalide');
         }
         return this.get(`${BASE_URL}/${path}`, options);
+    };
+
+    /** Scénaristes et dessinateurs d'une série (même page que sa fiche). */
+    authorsOf = async (id: string, options?: { retry?: boolean }) => {
+        if (!/^[^/?#\\\s]+$/.test(id)) {
+            throw badRequest('Identifiant Manga-news invalide');
+        }
+        const html = await this.get(seriesUrl(id), options);
+        return html ? parseAuthorLinks(html) : [];
+    };
+
+    /** Page d'un auteur, par la fin de son adresse ; undefined si absente. */
+    author = async (slug: string, options?: { retry?: boolean }) => {
+        if (!/^[^/?#\\\s]+$/.test(slug)) {
+            throw badRequest('Auteur Manga-news invalide');
+        }
+        const html = await this.get(
+            `${BASE_URL}/auteur/${encodeURIComponent(slug)}`,
+            options,
+        );
+        return html ? parseAuthorPage(html) : undefined;
     };
 
     /** Fiche d'une série, par la fin de son adresse. */

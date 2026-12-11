@@ -403,8 +403,17 @@ export type SeriesToComplete = Awaited<
  */
 export const fetchDiscover = () => json(api.downloads.discover.$get());
 export type DiscoverView = Awaited<ReturnType<typeof fetchDiscover>>;
-export type DiscoverSection = DiscoverView['sections'][number];
-export type DiscoverSeries = DiscoverSection['series'][number];
+export type DiscoverSeries = DiscoverView['series'][number];
+export type DiscoverReason = DiscoverSeries['reasons'][number];
+export type DiscoverOptions = DiscoverView['options'];
+
+/** Thèmes suivis, séries par thème, auteurs de la famille. */
+export const saveDiscoverOptions = (options: Partial<DiscoverOptions>) =>
+    json(api.downloads.discover.options.$put({ json: options }));
+
+/** « Vérifier maintenant » : une série cherchée tout de suite. */
+export const checkDiscoverSeries = (key: string) =>
+    json(api.downloads.discover.check.$post({ json: { key } }));
 /** Types des listes montrés (« Seinen », « Manhwa »…) ; rend la vue. */
 export const saveDiscoverTypes = (types: string[]) =>
     json(api.downloads.discover.types.$put({ json: { types } }));

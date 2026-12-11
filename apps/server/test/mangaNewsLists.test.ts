@@ -4,8 +4,11 @@ import { describe, expect, it } from 'vitest';
 
 import { MangaNews } from '../src/metadata/mangaNews';
 import {
+    parseAuthorLinks,
+    parseAuthorPage,
     parseSeriesLists,
     parseThemeIndex,
+    parseThemeList,
     parseThemePage,
 } from '../src/metadata/mangaNewsLists';
 
@@ -47,6 +50,51 @@ describe('parseThemeIndex', () => {
         expect(themes.get('lycee')).toEqual(['lycee']);
         expect(themes.get('super pouvoirs')).toEqual(['super-pouvoirs']);
         expect(themes.get('guerre')).toEqual(['guerre', 'guerre2']);
+        // Avec le nom affiché (choix des thèmes suivis).
+        expect(
+            parseThemeList(page('themes.html')).find(
+                (theme) => theme.key === 'super pouvoirs',
+            ),
+        ).toEqual({
+            key: 'super pouvoirs',
+            name: expect.stringMatching(/^super/i),
+            slugs: ['super-pouvoirs'],
+        });
+    });
+});
+
+describe('author pages', () => {
+    it('reads the writers and artists of a series, not its translators', () => {
+        expect(parseAuthorLinks(page('spy-x-family.html'))).toEqual([
+            { slug: 'ENDO-Tatsuya', name: expect.any(String) },
+        ]);
+        expect(
+            parseAuthorLinks(page('solo-leveling.html')).map((a) => a.slug),
+        ).toEqual(['JANG-Sung-rak', 'Disciples', 'REDICE-Studio', 'Chu-Gong']);
+    });
+
+    it('reads the mangas of an author, with their year, not the animes', () => {
+        const author = parseAuthorPage(page('author-oku.html'));
+        expect(author.name).toBe('Hiroya OKU / Yuki IKEDA');
+        expect(author.series.map((s) => s.id)).toEqual([
+            'Gantz',
+            'Gantz-Minus',
+            'Gantz-Osaka',
+            'Gantz-E',
+            'Gantz-G',
+            'Gigant',
+            'Last-Hero-Inuyashiki',
+            'Thunder-3',
+            'Zero-one',
+        ]);
+        expect(author.series[1]).toEqual({
+            id: 'Gantz-Minus',
+            title: 'Gantz - Minus',
+            coverUrl: expect.stringMatching(
+                /^https:\/\/www\.manga-news\.com\/public\/images\/series\//,
+            ),
+            year: 2000,
+        });
     });
 });
 
