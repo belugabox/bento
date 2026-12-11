@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.1](https://github.com/belugabox/bento/compare/v1.6.0...v1.6.1) (2026-12-11)
+
+
+### Corrections
+
+* **missing:** a volume numbered 1.5 is a volume of its own ([a3450a0](https://github.com/belugabox/bento/commit/a3450a084d3b46e5b206c8081cac8d5364fca4a4))
+* **missing:** count in-between volumes like 1.5 among the published ones ([9af3ed1](https://github.com/belugabox/bento/commit/9af3ed1c8b03f85e9233e8bad32065aed0820225))
+
 ## [1.6.0](https://github.com/belugabox/bento/compare/v1.5.0...v1.6.0) (2026-12-11)
 
 
