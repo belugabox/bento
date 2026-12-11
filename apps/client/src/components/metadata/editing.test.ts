@@ -32,6 +32,7 @@ import {
     sheetFromMangaNews,
     sheetFromWikipedia,
     sheetValues,
+    sortVolumes,
     statusFromWikipedia,
     targetLabel,
     volumeKindOf,
@@ -660,6 +661,61 @@ describe('groups of volumes', () => {
             ...sharedTargets(['a.cbz', 'b.cbz', 'a.cbz', null, null]),
         ]).toEqual(['a.cbz']);
         expect(sharedTargets(['a.cbz', 'b.cbz']).size).toBe(0);
+    });
+});
+
+describe('sortVolumes', () => {
+    const volume = (name: string, size = 0) => ({
+        path: `_draft/X/${name}`,
+        name,
+        size,
+    });
+    const files = [
+        volume('Tome 10.cbz', 30),
+        volume('Tome 2.cbz', 10),
+        volume('Bonus.cbz', 20),
+        volume('Arc 2 - 1.cbz', 5),
+        volume('HS.cbz', 1),
+    ];
+    const edits = {
+        '_draft/X/Tome 10.cbz': { Number: '1', Title: 'Zéro' },
+        '_draft/X/Tome 2.cbz': { Number: '2' },
+        '_draft/X/Bonus.cbz': {},
+        '_draft/X/Arc 2 - 1.cbz': { Number: '1', StoryArc: 'Arc 2' },
+        '_draft/X/HS.cbz': { Number: '1', Format: 'Hors-série' },
+    };
+    const names = (by: Parameters<typeof sortVolumes>[2]) =>
+        sortVolumes(files, edits, by).map((p) => p.slice('_draft/X/'.length));
+
+    it('sorts by file name, naturally', () => {
+        expect(names('file')).toEqual([
+            'Arc 2 - 1.cbz',
+            'Bonus.cbz',
+            'HS.cbz',
+            'Tome 2.cbz',
+            'Tome 10.cbz',
+        ]);
+    });
+
+    it('sorts by group, type, then number, the volumes without a number last', () => {
+        expect(names('number')).toEqual([
+            'Tome 10.cbz',
+            'Tome 2.cbz',
+            'Bonus.cbz',
+            'HS.cbz',
+            'Arc 2 - 1.cbz',
+        ]);
+    });
+
+    it('sorts by title, the volumes without one last, or the biggest first', () => {
+        expect(names('title')[0]).toBe('Tome 10.cbz');
+        expect(names('size')).toEqual([
+            'Tome 10.cbz',
+            'Bonus.cbz',
+            'Tome 2.cbz',
+            'Arc 2 - 1.cbz',
+            'HS.cbz',
+        ]);
     });
 });
 

@@ -29,6 +29,7 @@ import { notifications } from '@mantine/notifications';
 import {
     IconArrowBackUp,
     IconArrowRight,
+    IconArrowsSort,
     IconBan,
     IconCheck,
     IconCopy,
@@ -106,6 +107,8 @@ import {
     type SeriesField,
     type SeriesStatus,
     type SheetValues,
+    VOLUME_SORTS,
+    type VolumeSort,
     applySheetValues,
     autoFillValues,
     changesOf,
@@ -127,10 +130,21 @@ import {
     setVolumeKind,
     sharedTargets,
     sheetValues,
+    sortVolumes,
     targetLabel,
     volumeKindOf,
 } from './editing';
 import { type FoundSeries, loadFound, sitesFor } from './onlineSheets';
+
+/** Tri des tomes choisi, gardé sur l'appareil. */
+const SORT_KEY = 'bento:volumeSort';
+
+const storedSort = (): VolumeSort => {
+    const value = localStorage.getItem(SORT_KEY);
+    return VOLUME_SORTS.some((s) => s.value === value)
+        ? (value as VolumeSort)
+        : 'file';
+};
 
 export type EditorVolume = EditableVolume & {
     /** Adresse de la couverture du tome. */
@@ -437,6 +451,9 @@ export const MetadataEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const readable = useMemo(() => volumes.filter((v) => !v.error), [dataKey]);
     const paths = readable.map((v) => v.path);
+    // Ordre des tomes (choisi, gardé sur l'appareil) : calculé au choix et à
+    // chaque nouvelle donnée, pas pendant la saisie (la ligne sauterait).
+    const [sortBy, setSortBy] = useState<VolumeSort>(storedSort);
     // Tomes à ne pas publier : laissés de côté par « Publier » et ses
     // vérifications (numéro, doublons, tomes remplacés).
     const skipKey = JSON.stringify(skip?.paths ?? []);
@@ -457,6 +474,25 @@ export const MetadataEditor = ({
     // État affiché, lu après une attente (remplissage des tomes).
     const editsRef = useRef(edits);
     editsRef.current = edits;
+    const [order, setOrder] = useState(() =>
+        sortVolumes(volumes, edits, sortBy),
+    );
+    useEffect(
+        () => setOrder(sortVolumes(volumes, editsRef.current, sortBy)),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [dataKey],
+    );
+    const sortVolumesBy = (by: VolumeSort) => {
+        setSortBy(by);
+        localStorage.setItem(SORT_KEY, by);
+        setOrder(sortVolumes(volumes, edits, by));
+    };
+    // Un tome arrivé depuis le dernier tri : à la fin.
+    const rank = new Map(order.map((path, index) => [path, index]));
+    const shownVolumes = [...volumes].sort(
+        (a, b) =>
+            (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity),
+    );
     // Modifications d'avant le choix d'une série existante (pour l'annuler),
     // et les réglages de Bento d'alors (format, âge, statut, mode).
     const beforeJoin = useRef<Edits>(undefined);
@@ -1736,6 +1772,42 @@ export const MetadataEditor = ({
                 une pour les champs, de largeur fixe : un nom long ne décale
                 rien. */}
             <Stack gap={0}>
+                <Group justify="flex-end" pb={4}>
+                    <Menu position="bottom-end" withinPortal>
+                        <Menu.Target>
+                            <Button
+                                variant="subtle"
+                                color="gray"
+                                size="compact-sm"
+                                leftSection={<IconArrowsSort size={14} />}
+                                title="Trier les tomes (cliquer de nouveau pour retrier après une saisie)"
+                            >
+                                Trier :{' '}
+                                {
+                                    VOLUME_SORTS.find((s) => s.value === sortBy)
+                                        ?.label
+                                }
+                            </Button>
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                            {VOLUME_SORTS.map((option) => (
+                                <Menu.Item
+                                    key={option.value}
+                                    leftSection={
+                                        option.value === sortBy ? (
+                                            <IconCheck size={14} />
+                                        ) : (
+                                            <Box w={14} />
+                                        )
+                                    }
+                                    onClick={() => sortVolumesBy(option.value)}
+                                >
+                                    {option.label}
+                                </Menu.Item>
+                            ))}
+                        </Menu.Dropdown>
+                    </Menu>
+                </Group>
                 <Group gap="sm" wrap="nowrap" px="xs" pb={4} visibleFrom="sm">
                     <Box w={40} style={{ flexShrink: 0 }} />
                     <Grid columns={24} gutter="xs" style={{ flex: 1 }}>
@@ -1748,7 +1820,7 @@ export const MetadataEditor = ({
                         ))}
                     </Grid>
                 </Group>
-                {volumes.map((volume) => {
+                {shownVolumes.map((volume) => {
                     const info: ComicInfo = edits[volume.path] ?? {};
                     const target = destinations.find(
                         (d) => d.volume.path === volume.path,

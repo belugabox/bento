@@ -413,6 +413,40 @@ describe('MetadataEditor', () => {
         expect(skip.getAttribute('aria-pressed')).toBe('true');
     });
 
+    it('sorts the volumes by number when asked, and remembers it', async () => {
+        localStorage.removeItem('bento:volumeSort');
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes().map((v, i) => ({
+                        ...v,
+                        comicInfo: { Series: 'Gantz', Number: String(2 - i) },
+                    }))}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        const shown = () =>
+            screen
+                .getAllByLabelText(/^Numéro de /)
+                .map((input) => (input as HTMLInputElement).value);
+        expect(shown()).toEqual(['2', '1']);
+
+        fireEvent.click(
+            screen.getByRole('button', { name: /Trier : Nom du fichier/ }),
+        );
+        fireEvent.click(
+            await screen.findByRole('menuitem', { name: 'Numéro' }),
+        );
+
+        expect(shown()).toEqual(['1', '2']);
+        expect(localStorage.getItem('bento:volumeSort')).toBe('number');
+        localStorage.removeItem('bento:volumeSort');
+    });
+
     it('waits for the changes to be saved before publishing', () => {
         render(<Editor />);
 

@@ -8,10 +8,12 @@ import {
     type SheetField,
     type SheetVolume,
     type SourcePriority,
+    VOLUME_KINDS,
     type VolumeKind,
     articleFirst,
     classify,
     genreKey,
+    groupSortKey,
     kindOfWord,
     parseVolumeFileName,
     periodText,
@@ -36,6 +38,79 @@ export type SeriesField = (typeof SERIES_FIELDS)[number];
 
 /** ComicInfo de chaque tome en cours d'édition, par chemin de fichier. */
 export type Edits = Record<string, ComicInfo>;
+
+/** Ordre des tomes dans l'éditeur. */
+export type VolumeSort = 'file' | 'number' | 'title' | 'size';
+
+export const VOLUME_SORTS: { value: VolumeSort; label: string }[] = [
+    { value: 'file', label: 'Nom du fichier' },
+    { value: 'number', label: 'Numéro' },
+    { value: 'title', label: 'Titre' },
+    { value: 'size', label: 'Taille' },
+];
+
+const natural = new Intl.Collator('fr', {
+    numeric: true,
+    sensitivity: 'base',
+});
+
+/** Valeurs vides en dernier. */
+const emptyLast = (a: string, b: string) =>
+    !a || !b ? Number(!a) - Number(!b) : natural.compare(a, b);
+
+/** Tomes sans groupe d'abord, puis les groupes dans l'ordre naturel. */
+const groupOrder = (a: string, b: string) =>
+    !a || !b
+        ? Number(!!a) - Number(!!b)
+        : groupSortKey(a).localeCompare(groupSortKey(b));
+
+const numberOf = (info: ComicInfo) => {
+    const value = parseFloat(String(info.Number ?? ''));
+    return Number.isNaN(value) ? Infinity : value;
+};
+
+/**
+ * Chemins des tomes dans l'ordre choisi. « Numéro » : groupe, type, puis
+ * numéro, comme dans la série publiée ; « Taille » : les plus gros d'abord.
+ * Sans valeur, en dernier ; à égalité, le nom du fichier (ordre naturel).
+ */
+export const sortVolumes = (
+    volumes: { path: string; name: string; size?: number }[],
+    edits: Edits,
+    by: VolumeSort,
+) => {
+    const info = (path: string) => edits[path] ?? {};
+    const compare = {
+        file: () => 0,
+        number: (a: string, b: string) => {
+            const [x, y] = [info(a), info(b)];
+            const [m, n] = [numberOf(x), numberOf(y)];
+            return (
+                groupOrder(
+                    x.StoryArc?.trim() ?? '',
+                    y.StoryArc?.trim() ?? '',
+                ) ||
+                VOLUME_KINDS.indexOf(volumeKindOf(x)) -
+                    VOLUME_KINDS.indexOf(volumeKindOf(y)) ||
+                (m === n ? 0 : m === Infinity ? 1 : n === Infinity ? -1 : m - n)
+            );
+        },
+        title: (a: string, b: string) =>
+            emptyLast(
+                String(info(a).Title ?? '').trim(),
+                String(info(b).Title ?? '').trim(),
+            ),
+        size: () => 0,
+    }[by];
+    return [...volumes]
+        .sort(
+            (a, b) =>
+                compare(a.path, b.path) ||
+                (by === 'size' ? (b.size ?? 0) - (a.size ?? 0) : 0) ||
+                natural.compare(a.name, b.name),
+        )
+        .map((v) => v.path);
+};
 
 /** Un tome à éditer : son fichier et son ComicInfo actuel. */
 export type EditableVolume = {

@@ -53,6 +53,9 @@ import {
 } from '@/services/api';
 import { useQuery } from '@/services/useQuery';
 
+/** Dossier des brouillons : les tomes seuls y sont rangés. */
+const DRAFT_ROOT = '_draft';
+
 /**
  * Un groupe de brouillons est un dossier, ou un tome seul déposé à la
  * racine de _draft (chacun forme sa propre série).
@@ -141,12 +144,31 @@ export const DraftsPage = () => {
     // PDF convertis en arrière-plan par le serveur : le dossier est relu
     // jusqu'à la fin, puis l'éditeur s'ouvre.
     const converting = files?.filter((file) => file.converting).length ?? 0;
+    // Archives d'archives déballées (un CBZ par tome rangé dans un autre).
+    const unpacking = files?.filter((file) => file.unpacked !== undefined);
     const reloadFolder = folderFiles.reload;
     useEffect(() => {
         if (converting === 0) return;
         const timer = setTimeout(reloadFolder, CONVERSION_POLL_MS);
         return () => clearTimeout(timer);
     }, [converting, files, reloadFolder]);
+    // Tome seul déballé dans un dossier : le serveur rend ce dossier, ouvert
+    // à sa place.
+    const reloadDrafts = drafts.reload;
+    const movedTo = files?.[0]?.folder;
+    useEffect(() => {
+        if (
+            !movedTo ||
+            !selected ||
+            movedTo === selected ||
+            movedTo === DRAFT_ROOT
+        ) {
+            return;
+        }
+        setSelected(movedTo);
+        reloadDrafts();
+        notifyDraftsChanged();
+    }, [movedTo, selected, reloadDrafts]);
 
     if (libraries.error) {
         return <Alert color="red">{libraries.error.message}</Alert>;
@@ -378,6 +400,26 @@ export const DraftsPage = () => {
                             </Stack>
                         ) : files.length === 0 ? (
                             <Text c="dimmed">Ce dossier est vide.</Text>
+                        ) : unpacking?.length ? (
+                            <Stack py="xl" maw={420} mx="auto" w="100%">
+                                <Text fw={500}>Déballage des archives…</Text>
+                                {unpacking.map((file) => (
+                                    <Stack key={file.path} gap={4}>
+                                        <Progress
+                                            value={(file.unpacked ?? 0) * 100}
+                                            animated
+                                        />
+                                        <Text size="sm" c="dimmed">
+                                            {file.error}
+                                        </Text>
+                                    </Stack>
+                                ))}
+                                <Text size="sm" c="dimmed">
+                                    Chaque tome rangé dans l'archive devient un
+                                    fichier du brouillon, puis l'archive est
+                                    supprimée ; l'éditeur s'ouvre à la fin.
+                                </Text>
+                            </Stack>
                         ) : converting > 0 ? (
                             <Stack py="xl" maw={420} mx="auto" w="100%">
                                 <Text fw={500}>Conversion des PDF en CBZ…</Text>
