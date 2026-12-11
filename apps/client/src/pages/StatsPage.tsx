@@ -2,7 +2,6 @@ import {
     Alert,
     Anchor,
     Badge,
-    Button,
     Group,
     Progress,
     SimpleGrid,
@@ -13,8 +12,6 @@ import {
     Title,
     Tooltip,
 } from '@mantine/core';
-import { IconRefresh } from '@tabler/icons-react';
-import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import { PageHeader } from '@/components/PageHeader';
@@ -44,7 +41,7 @@ import {
     isStatsPeriod,
     localDay,
 } from '@/components/stats/statsData';
-import { fetchReadingStats, fetchStats, scanLibrary } from '@/services/api';
+import { fetchReadingStats, fetchStats } from '@/services/api';
 import { useQuery } from '@/services/useQuery';
 
 const Section = ({
@@ -64,7 +61,7 @@ const STATS_TABS = ['reading', 'library', 'rankings'] as const;
 
 /** Statistiques de la bibliothèque et de la lecture (admin). */
 export const StatsPage = () => {
-    const { data: stats, error, reload } = useQuery(fetchStats, []);
+    const { data: stats, error } = useQuery(fetchStats, []);
     // Période de la lecture, gardée dans l'adresse (retour depuis une fiche).
     const [params, setParams] = useSearchParams();
     const requested = params.get('period');
@@ -85,8 +82,6 @@ export const StatsPage = () => {
             { replace: true },
         );
     const reading = useQuery(() => fetchReadingStats(period), [period]);
-    const [scanning, setScanning] = useState<number>();
-    const [scanReport, setScanReport] = useState<string>();
 
     if (error) return <Alert color="red">{error.message}</Alert>;
     if (!stats) return <PageLoader />;
@@ -127,25 +122,6 @@ export const StatsPage = () => {
         },
     ];
     const maxRating = Math.max(1, ...ratingRows.map((r) => r.series));
-
-    const scan = async (libraryId: number) => {
-        setScanning(libraryId);
-        setScanReport(undefined);
-        try {
-            const result = await scanLibrary(libraryId);
-            setScanReport(
-                `${result.added} ajouté(s), ${result.updated} mis à jour, ${result.removed} retiré(s)` +
-                    (result.errors.length
-                        ? `, ${result.errors.length} illisible(s) : ${result.errors.map((e) => e.file).join(', ')}`
-                        : '.'),
-            );
-            reload();
-        } catch (e) {
-            setScanReport((e as Error).message);
-        } finally {
-            setScanning(undefined);
-        }
-    };
 
     return (
         <Stack gap="xl">
@@ -495,14 +471,6 @@ export const StatsPage = () => {
                         </SimpleGrid>
 
                         <Section title="Bibliothèques">
-                            {scanReport && (
-                                <Alert
-                                    withCloseButton
-                                    onClose={() => setScanReport(undefined)}
-                                >
-                                    {scanReport}
-                                </Alert>
-                            )}
                             <Table.ScrollContainer minWidth={560}>
                                 <Table verticalSpacing="xs">
                                     <Table.Thead>
@@ -518,7 +486,6 @@ export const StatsPage = () => {
                                                 Taille
                                             </Table.Th>
                                             <Table.Th>Dernier scan</Table.Th>
-                                            <Table.Th />
                                         </Table.Tr>
                                     </Table.Thead>
                                     <Table.Tbody>
@@ -551,29 +518,6 @@ export const StatsPage = () => {
                                                             l.lastScanAt,
                                                         )}
                                                     </Text>
-                                                </Table.Td>
-                                                <Table.Td ta="right">
-                                                    <Button
-                                                        size="xs"
-                                                        variant="default"
-                                                        leftSection={
-                                                            <IconRefresh
-                                                                size={14}
-                                                            />
-                                                        }
-                                                        loading={
-                                                            scanning === l.id
-                                                        }
-                                                        disabled={
-                                                            scanning !==
-                                                            undefined
-                                                        }
-                                                        onClick={() =>
-                                                            void scan(l.id)
-                                                        }
-                                                    >
-                                                        Scanner
-                                                    </Button>
                                                 </Table.Td>
                                             </Table.Tr>
                                         ))}
