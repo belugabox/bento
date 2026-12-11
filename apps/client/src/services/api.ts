@@ -813,6 +813,19 @@ export const setDraftReadingMode = (
         }),
     );
 
+/** Tomes d'un brouillon à ne pas publier (ils y restent). */
+export const setDraftSkipped = (
+    library: number,
+    folder: string,
+    paths: string[],
+) =>
+    json(
+        api.libraries[':id'].drafts.skipped.$put({
+            ...libraryId(library),
+            json: { folder, paths },
+        }),
+    );
+
 /** Toute la série lue (`true`) ou non lue (progression effacée). */
 /** Série lue ou non lue ; avec `upTo`, seulement jusqu'à ce tome. */
 export const markSeriesRead = (

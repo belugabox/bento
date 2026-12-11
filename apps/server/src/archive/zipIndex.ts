@@ -1,8 +1,12 @@
+import { createReadStream, createWriteStream } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import {
     constants,
     crc32,
+    createInflateRaw,
     deflateRaw,
     deflateRawSync,
     inflateRaw,
@@ -24,6 +28,31 @@ const DEFLATED = 8;
 const FLAG_ENCRYPTED = 0x01;
 /** Bit 3 des flags : CRC et tailles dans un descripteur après les données. */
 const FLAG_DATA_DESCRIPTOR = 0x08;
+/** Bit 11 des flags : nom en UTF-8. */
+const FLAG_UTF8 = 0x0800;
+
+/** Moitié haute de la page de code 850 (DOS d'Europe de l'Ouest). */
+const CP850 =
+    '\u00c7\u00fc\u00e9\u00e2\u00e4\u00e0\u00e5\u00e7\u00ea\u00eb\u00e8\u00ef\u00ee\u00ec\u00c4\u00c5\u00c9\u00e6\u00c6\u00f4\u00f6\u00f2\u00fb\u00f9\u00ff\u00d6\u00dc\u00f8\u00a3\u00d8\u00d7\u0192\u00e1\u00ed\u00f3\u00fa\u00f1\u00d1\u00aa\u00ba\u00bf\u00ae\u00ac\u00bd\u00bc\u00a1\u00ab\u00bb\u2591\u2592\u2593\u2502\u2524\u00c1\u00c2\u00c0\u00a9\u2563\u2551\u2557\u255d\u00a2\u00a5\u2510\u2514\u2534\u252c\u251c\u2500\u253c\u00e3\u00c3\u255a\u2554\u2569\u2566\u2560\u2550\u256c\u00a4\u00f0\u00d0\u00ca\u00cb\u00c8\u0131\u00cd\u00ce\u00cf\u2518\u250c\u2588\u2584\u00a6\u00cc\u2580\u00d3\u00df\u00d4\u00d2\u00f5\u00d5\u00b5\u00fe\u00de\u00da\u00db\u00d9\u00fd\u00dd\u00af\u00b4\u00ad\u00b1\u2017\u00be\u00b6\u00a7\u00f7\u00b8\u00b0\u00a8\u00b7\u00b9\u00b3\u00b2\u25a0\u00a0';
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * Nom d'une entrée : en UTF-8 s'il l'annonce ou s'il en est, sinon dans la
+ * page de code DOS de l'outil qui l'a écrit (« D\x82fensive » de l'archiveur
+ * de Windows : « Défensive »).
+ */
+const decodeName = (bytes: Buffer, flags: number) => {
+    if (flags & FLAG_UTF8) return bytes.toString('utf8');
+    try {
+        return utf8.decode(bytes);
+    } catch {
+        return [...bytes]
+            .map((byte) =>
+                byte < 0x80 ? String.fromCharCode(byte) : CP850[byte - 0x80],
+            )
+            .join('');
+    }
+};
 
 /**
  * Taille maximale d'un fichier lu en entier (page, ComicInfo, image d'un
@@ -40,6 +69,11 @@ export const entryTooLarge = (name: string) =>
 /** Entrée d'une archive ZIP, lue dans son répertoire central. */
 export type ZipEntry = {
     entryName: string;
+    /**
+     * Nom lisible : `entryName` lit toujours de l'UTF-8 (comme AdmZip, ordre
+     * des pages inchangé), celui-ci aussi l'ancienne page de code DOS.
+     */
+    fileName: string;
     isDirectory: boolean;
     flags: number;
     method: number;
@@ -128,10 +162,15 @@ const parseEntries = (directory: Buffer, count: number) => {
             i + 46,
             i + 46 + nameLength,
         );
+        const flags = directory.readUInt16LE(i + 8);
         const entry: ZipEntry = {
             entryName,
+            fileName: decodeName(
+                directory.subarray(i + 46, i + 46 + nameLength),
+                flags,
+            ),
             isDirectory: entryName.endsWith('/'),
-            flags: directory.readUInt16LE(i + 8),
+            flags,
             method: directory.readUInt16LE(i + 10),
             compressedSize: directory.readUInt32LE(i + 20),
             size: directory.readUInt32LE(i + 24),
@@ -253,6 +292,68 @@ export const readZipEntry = async (
     // Données coupées : décompresser ce qui est là, sans attendre la fin.
     const start = await inflate(data, { finishFlush: constants.Z_SYNC_FLUSH });
     return start.subarray(0, limit);
+};
+
+/**
+ * Écrit une entrée dans un fichier, en flux : jamais en entier en mémoire,
+ * quelle que soit sa taille (un CBZ de 2 Go rangé dans un autre). Taille et
+ * CRC vérifiés à la fin ; `onProgress` reçoit les octets écrits.
+ */
+export const extractZipEntry = async (
+    fullPath: string,
+    entry: ZipEntry,
+    destination: string,
+    onProgress?: (bytes: number) => void,
+) => {
+    if (entry.flags & FLAG_ENCRYPTED) {
+        throw new Error(`« ${entry.fileName} » est chiffré`);
+    }
+    if (entry.method !== STORED && entry.method !== DEFLATED) {
+        throw new Error(
+            `« ${entry.fileName} » : compression ${entry.method} non prise en charge`,
+        );
+    }
+    const file = await open(fullPath, 'r');
+    let start: number;
+    try {
+        start = await dataOffsetOf(file, entry);
+    } finally {
+        await file.close();
+    }
+    let crc = 0;
+    let size = 0;
+    const check = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+            crc = crc32(chunk, crc);
+            size += chunk.length;
+            onProgress?.(size);
+            done(null, chunk);
+        },
+    });
+    const source = () =>
+        createReadStream(fullPath, {
+            start,
+            end: start + Math.max(entry.compressedSize, 1) - 1,
+        });
+    if (entry.compressedSize === 0) {
+        // Entrée vide : rien à lire.
+        await pipeline(
+            (async function* () {})(),
+            createWriteStream(destination),
+        );
+    } else if (entry.method === DEFLATED) {
+        await pipeline(
+            source(),
+            createInflateRaw(),
+            check,
+            createWriteStream(destination),
+        );
+    } else {
+        await pipeline(source(), check, createWriteStream(destination));
+    }
+    if (size !== entry.size || crc !== entry.crc) {
+        throw new Error(`« ${entry.fileName} » est abîmé (contrôle CRC)`);
+    }
 };
 
 /**

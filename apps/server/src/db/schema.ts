@@ -301,6 +301,9 @@ export const draftSettings = sqliteTable(
         // Série remise en brouillon : lectures, séances et listes de ses
         // tomes, rendues à la publication (JSON, `library/seriesFiles.ts`).
         kept: text('kept'),
+        // Tomes à ne pas publier (JSON : chemins dans la bibliothèque) ; ils
+        // restent dans le brouillon.
+        skipped: text('skipped'),
     },
     (t) => [primaryKey({ columns: [t.libraryId, t.folder] })],
 );

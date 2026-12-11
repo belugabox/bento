@@ -48,9 +48,13 @@ import {
     setDraftClassification,
     setDraftCover,
     setDraftReadingMode,
+    setDraftSkipped,
     setDraftStatus,
 } from '@/services/api';
 import { useQuery } from '@/services/useQuery';
+
+/** Dossier des brouillons : les tomes seuls y sont rangés. */
+const DRAFT_ROOT = '_draft';
 
 /**
  * Un groupe de brouillons est un dossier, ou un tome seul déposé à la
@@ -140,12 +144,31 @@ export const DraftsPage = () => {
     // PDF convertis en arrière-plan par le serveur : le dossier est relu
     // jusqu'à la fin, puis l'éditeur s'ouvre.
     const converting = files?.filter((file) => file.converting).length ?? 0;
+    // Archives d'archives déballées (un CBZ par tome rangé dans un autre).
+    const unpacking = files?.filter((file) => file.unpacked !== undefined);
     const reloadFolder = folderFiles.reload;
     useEffect(() => {
         if (converting === 0) return;
         const timer = setTimeout(reloadFolder, CONVERSION_POLL_MS);
         return () => clearTimeout(timer);
     }, [converting, files, reloadFolder]);
+    // Tome seul déballé dans un dossier : le serveur rend ce dossier, ouvert
+    // à sa place.
+    const reloadDrafts = drafts.reload;
+    const movedTo = files?.[0]?.folder;
+    useEffect(() => {
+        if (
+            !movedTo ||
+            !selected ||
+            movedTo === selected ||
+            movedTo === DRAFT_ROOT
+        ) {
+            return;
+        }
+        setSelected(movedTo);
+        reloadDrafts();
+        notifyDraftsChanged();
+    }, [movedTo, selected, reloadDrafts]);
 
     if (libraries.error) {
         return <Alert color="red">{libraries.error.message}</Alert>;
@@ -194,14 +217,17 @@ export const DraftsPage = () => {
             label={folderLabel(f.folder)}
             // Tomes d'une série déjà publiée : laquelle, et lesquels.
             description={
-                f.publishedName
+                (f.publishedName
                     ? [
                           `Nouveaux tomes de ${f.publishedName}`,
                           draftVolumesLabel(f.files.map((file) => file.name)),
                       ]
                           .filter(Boolean)
                           .join(' : ')
-                    : `${f.files.length} tome(s)`
+                    : `${f.files.length} tome(s)`) +
+                (f.skipped.length
+                    ? ` · ${f.skipped.length} à ne pas publier`
+                    : '')
             }
             // Fiche de la future série, comme dans l'éditeur (enregistrée).
             rightSection={
@@ -374,6 +400,26 @@ export const DraftsPage = () => {
                             </Stack>
                         ) : files.length === 0 ? (
                             <Text c="dimmed">Ce dossier est vide.</Text>
+                        ) : unpacking?.length ? (
+                            <Stack py="xl" maw={420} mx="auto" w="100%">
+                                <Text fw={500}>Déballage des archives…</Text>
+                                {unpacking.map((file) => (
+                                    <Stack key={file.path} gap={4}>
+                                        <Progress
+                                            value={(file.unpacked ?? 0) * 100}
+                                            animated
+                                        />
+                                        <Text size="sm" c="dimmed">
+                                            {file.error}
+                                        </Text>
+                                    </Stack>
+                                ))}
+                                <Text size="sm" c="dimmed">
+                                    Chaque tome rangé dans l'archive devient un
+                                    fichier du brouillon, puis l'archive est
+                                    supprimée ; l'éditeur s'ouvre à la fin.
+                                </Text>
+                            </Stack>
                         ) : converting > 0 ? (
                             <Stack py="xl" maw={420} mx="auto" w="100%">
                                 <Text fw={500}>Conversion des PDF en CBZ…</Text>
@@ -468,6 +514,7 @@ export const DraftsPage = () => {
                                             error: file.error,
                                             pageCount: file.pageCount,
                                             size: file.size,
+                                            modifiedAt: file.modifiedAt,
                                             cover: file.error
                                                 ? null
                                                 : fileCoverUrl(
@@ -477,6 +524,18 @@ export const DraftsPage = () => {
                                                   ),
                                         }))}
                                         onChanged={reload}
+                                        skip={{
+                                            paths: draft?.skipped ?? [],
+                                            save: (paths) =>
+                                                setDraftSkipped(
+                                                    libraryId,
+                                                    selected,
+                                                    paths,
+                                                ).then(() => {
+                                                    drafts.reload();
+                                                    notifyDraftsChanged();
+                                                }),
+                                        }}
                                         menu={
                                             <>
                                                 <Menu.Item

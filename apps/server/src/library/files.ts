@@ -28,6 +28,11 @@ import {
 } from '../archive/compress';
 import { COVER_QUALITY, COVER_SIZE, readImage } from '../archive/image';
 import { convertPdfToCbz, isPdf } from '../archive/pdf';
+import {
+    type UnpackProgress,
+    isArchiveOfArchives,
+    unpackArchive,
+} from '../archive/unpack';
 import { updateComicInfo } from '../archive/write';
 import { classify } from '../classification';
 import type { Db } from '../db';
@@ -46,6 +51,7 @@ import {
     checkDraftFolder,
     deleteDraftSettings,
     draftSettingsOf,
+    parseSkipped,
     saveDraftSettings,
 } from './draftSettings';
 import { genreCatalog } from './genres';
@@ -82,8 +88,13 @@ export type FileInfo = {
     comicInfo: ComicInfo;
     // Archive illisible, .cbr ou .pdf non convertible, ou PDF en conversion.
     error: string | null;
-    // PDF en cours de conversion en arrière-plan.
+    // PDF en cours de conversion en arrière-plan (ou archive d'archives
+    // en cours de déballage).
     converting?: boolean;
+    // Déballage : part faite, de 0 à 1.
+    unpacked?: number;
+    // Date du fichier (ms) : son arrivée, pour un brouillon.
+    modifiedAt: number;
     // Emplacement d'après le ComicInfo ; null sans série ou sans numéro.
     publicationPath: string | null;
 };
@@ -121,6 +132,10 @@ const moveFile = async (from: string, to: string) => {
     }
 };
 
+/** Octets en Go, à la française (« 2,1 »). */
+const gigabytes = (bytes: number) =>
+    (bytes / 1024 ** 3).toFixed(1).replace('.', ',');
+
 const reasonOf = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
 
@@ -146,14 +161,24 @@ export class LibraryFiles {
     // change pas.
     private conversionErrors = new Map<
         string,
-        { key: string; reason: string }
+        { key: string; reason: string; unpack?: boolean }
     >();
     // PDF à convertir, un à la fois, en arrière-plan : plusieurs centaines
     // de Mo ne doivent pas faire attendre l'ouverture du dossier (Cloudflare
-    // coupe une requête après 100 s).
-    private pdfQueue: { fullPath: string; key: string }[] = [];
+    // coupe une requête après 100 s). Aussi les archives d'archives à
+    // déballer (`unpack`), plusieurs Go parfois.
+    private pdfQueue: {
+        fullPath: string;
+        key: string;
+        unpack?: { libraryId: number; libraryPath: string };
+    }[] = [];
     private pdfConverting = new Set<string>();
     private pdfRunning = false;
+    // Déballages en attente (null) ou en cours, par chemin absolu.
+    private unpacking = new Map<string, UnpackProgress | null>();
+    // Tome seul à la racine de _draft déballé dans un dossier : son ancien
+    // groupe mène au nouveau (« bibliothèque:groupe »), pour la page ouverte.
+    private unpackedTo = new Map<string, string>();
 
     constructor(
         private readonly db: Db,
@@ -188,7 +213,13 @@ export class LibraryFiles {
         });
         const key = `${stats.size}:${stats.mtimeMs}`;
         const cached = this.cache.get(fullPath);
-        if (cached?.key === key) return { ...cached.info, size: stats.size };
+        if (cached?.key === key) {
+            return {
+                ...cached.info,
+                size: stats.size,
+                modifiedAt: stats.mtimeMs,
+            };
+        }
 
         let info: Pick<FileInfo, 'pageCount' | 'comicInfo' | 'error'>;
         try {
@@ -214,7 +245,7 @@ export class LibraryFiles {
         }
         // Une archive illisible est réessayée à chaque lecture.
         if (!info.error) this.cache.set(fullPath, { key, info });
-        return { ...info, size: stats.size };
+        return { ...info, size: stats.size, modifiedAt: stats.mtimeMs };
     };
 
     /**
@@ -249,25 +280,42 @@ export class LibraryFiles {
             draft: isDraft(relative),
         };
         if (this.pdfConverting.has(fullPath)) {
-            const { size } = await stat(fullPath).catch(() => ({ size: 0 }));
+            const { size, mtimeMs } = await stat(fullPath).catch(() => ({
+                size: 0,
+                mtimeMs: 0,
+            }));
+            const unpacking = this.unpacking.get(fullPath);
             return {
                 ...base,
                 size,
+                modifiedAt: mtimeMs,
                 pageCount: 0,
                 comicInfo: {},
-                error: 'Conversion du PDF en cours…',
+                error: !this.unpacking.has(fullPath)
+                    ? 'Conversion du PDF en cours…'
+                    : unpacking
+                      ? `Déballage : ${unpacking.files} / ${unpacking.count} archives (${gigabytes(unpacking.done)} / ${gigabytes(unpacking.total)} Go)`
+                      : 'Déballage en attente…',
                 converting: true,
+                ...(this.unpacking.has(fullPath) && {
+                    unpacked: unpacking?.total
+                        ? unpacking.done / unpacking.total
+                        : 0,
+                }),
                 publicationPath: null,
             };
         }
         if (conversion) {
-            const { size } = await stat(fullPath);
+            const { size, mtimeMs } = await stat(fullPath);
             return {
                 ...base,
                 size,
+                modifiedAt: mtimeMs,
                 pageCount: 0,
                 comicInfo: {},
-                error: `Conversion en CBZ impossible : ${conversion.reason}`,
+                error: conversion.unpack
+                    ? `Déballage impossible : ${conversion.reason}`
+                    : `Conversion en CBZ impossible : ${conversion.reason}`,
                 publicationPath: null,
             };
         }
@@ -296,9 +344,12 @@ export class LibraryFiles {
     /**
      * Convertit en CBZ des .cbr de brouillons, et réécrit en ZIP les .cbz
      * qui sont en réalité des archives RAR. Les PDF sont convertis en
-     * arrière-plan (`pdfQueue`).
+     * arrière-plan (`pdfQueue`), comme les archives d'archives déballées.
      */
-    private convertFiles = async (fullPaths: string[]) => {
+    private convertFiles = async (
+        fullPaths: string[],
+        library: { id: number; path: string },
+    ) => {
         for (const fullPath of fullPaths) {
             const name = path.basename(fullPath);
             const extension = path.extname(name).toLowerCase();
@@ -325,6 +376,23 @@ export class LibraryFiles {
                 } else if (await isRarArchive(fullPath)) {
                     await repairRarCbz(fullPath);
                     this.logger.info(`Brouillon ${name} (RAR) réécrit en ZIP`);
+                } else if (await isArchiveOfArchives(fullPath)) {
+                    // Un CBZ par tome rangé dans un autre : déballé en
+                    // arrière-plan.
+                    if (!this.pdfConverting.has(fullPath)) {
+                        this.pdfConverting.add(fullPath);
+                        this.unpacking.set(fullPath, null);
+                        this.pdfQueue.push({
+                            fullPath,
+                            key,
+                            unpack: {
+                                libraryId: library.id,
+                                libraryPath: library.path,
+                            },
+                        });
+                    }
+                    void this.convertPdfs();
+                    continue;
                 }
                 this.conversionErrors.delete(fullPath);
             } catch (error) {
@@ -353,19 +421,25 @@ export class LibraryFiles {
             ) {
                 const name = path.basename(job.fullPath);
                 try {
-                    await convertPdfToCbz(job.fullPath);
+                    if (job.unpack) {
+                        await this.unpackOne(job.fullPath, job.unpack);
+                    } else {
+                        await convertPdfToCbz(job.fullPath);
+                        this.logger.info(`Brouillon ${name} converti en CBZ`);
+                    }
                     this.conversionErrors.delete(job.fullPath);
-                    this.logger.info(`Brouillon ${name} converti en CBZ`);
                 } catch (error) {
                     this.conversionErrors.set(job.fullPath, {
                         key: job.key,
                         reason: reasonOf(error),
+                        unpack: !!job.unpack,
                     });
                     this.logger.warn(
-                        `Conversion de ${name} impossible : ${reasonOf(error)}`,
+                        `${job.unpack ? 'Déballage' : 'Conversion'} de ${name} impossible : ${reasonOf(error)}`,
                     );
                 } finally {
                     this.pdfConverting.delete(job.fullPath);
+                    this.unpacking.delete(job.fullPath);
                 }
             }
         } finally {
@@ -373,7 +447,55 @@ export class LibraryFiles {
         }
     };
 
-    /** Conversion de PDF en cours ou en attente. */
+    /**
+     * Déballe une archive d'archives : dans son dossier de brouillons, ou,
+     * pour un tome seul à la racine de _draft, dans un nouveau dossier à son
+     * nom, qui reprend ses réglages. L'archive est supprimée ensuite.
+     */
+    private unpackOne = async (
+        fullPath: string,
+        { libraryId, libraryPath }: { libraryId: number; libraryPath: string },
+    ) => {
+        const relative = relativeTo(libraryPath, fullPath);
+        const lone = path.posix.dirname(relative) === DRAFT_FOLDER;
+        let targetDir = path.dirname(fullPath);
+        if (lone) {
+            const stem = path.basename(fullPath, path.extname(fullPath));
+            const base = safeFolderName(stem) || 'Brouillon';
+            targetDir = path.join(path.dirname(fullPath), base);
+            for (let n = 2; await exists(targetDir); n++) {
+                targetDir = path.join(path.dirname(fullPath), `${base} (${n})`);
+            }
+        }
+        const written = await unpackArchive(fullPath, targetDir, (progress) =>
+            this.unpacking.set(fullPath, progress),
+        );
+        await unlink(fullPath);
+        this.cache.delete(fullPath);
+        this.infos.delete(fullPath);
+        if (lone) {
+            const from = draftGroupOf(relative);
+            const to = relativeTo(libraryPath, targetDir);
+            const settings = draftSettingsOf(this.db, libraryId).get(from);
+            if (settings) {
+                deleteDraftSettings(this.db, libraryId, from);
+                saveDraftSettings(this.db, libraryId, to, {
+                    ...settings,
+                    skipped: null,
+                });
+                await rename(
+                    draftCoverFile(this.coversPath, libraryId, from),
+                    draftCoverFile(this.coversPath, libraryId, to),
+                ).catch(() => {});
+            }
+            this.unpackedTo.set(`${libraryId}:${from}`, to);
+        }
+        this.logger.info(
+            `Brouillon ${path.basename(fullPath)} déballé : ${written.length} archive(s)`,
+        );
+    };
+
+    /** Conversion de PDF (ou déballage) en cours ou en attente. */
     get pdfBusy() {
         return this.pdfRunning || this.pdfQueue.length > 0;
     }
@@ -573,6 +695,10 @@ export class LibraryFiles {
                 coverUpdatedAt: draft?.coverUpdatedAt ?? null,
                 // Mis de côté : liste repliée, pas compté en attente.
                 archivedAt: draft?.archivedAt ?? null,
+                // Tomes à ne pas publier (encore dans le dossier).
+                skipped: parseSkipped(draft?.skipped).filter((p) =>
+                    files.some((file) => file.path === p),
+                ),
                 autoFill: autoFill.has(folder),
                 // Comme l'éditeur l'affiche (« Fiche à 72 % ») ; null sans
                 // tome lisible.
@@ -941,10 +1067,29 @@ export class LibraryFiles {
     };
 
     /**
+     * Tomes d'un dossier de brouillons à ne pas publier : ils restent dans
+     * le brouillon.
+     */
+    setDraftSkipped = (libraryId: number, folder: string, paths: string[]) => {
+        this.library(libraryId);
+        if (paths.some((p) => draftGroupOf(p) !== folder)) {
+            throw badRequest('Ce tome n’est pas dans ce brouillon');
+        }
+        const skipped = [...new Set(paths)].sort();
+        saveDraftSettings(this.db, libraryId, folder, {
+            skipped: skipped.length ? JSON.stringify(skipped) : null,
+        });
+        return skipped;
+    };
+
+    /**
      * Fichiers d'un dossier de brouillons, avec leur ComicInfo : les
      * archives de ce seul dossier sont lues (et les .cbr convertis).
      */
-    draftFolder = async (libraryId: number, requested: string) => {
+    draftFolder = async (
+        libraryId: number,
+        requested: string,
+    ): Promise<FileInfo[]> => {
         const library = this.library(libraryId);
         // Chemin résolu dans _draft (« _draft/../Gantz » n'en est pas un).
         const draftRoot = path.resolve(library.path, DRAFT_FOLDER);
@@ -953,6 +1098,11 @@ export class LibraryFiles {
             throw notFound('Dossier de brouillons introuvable');
         }
         const folder = relativeTo(library.path, dir);
+        // Tome seul déballé dans un dossier : la page ouverte le suit.
+        const unpacked = this.unpackedTo.get(`${libraryId}:${folder}`);
+        if (unpacked && !(await exists(dir))) {
+            return this.draftFolder(libraryId, unpacked);
+        }
         // Un tome seul à la racine de _draft : son groupe porte son nom en
         // .cbz, qu'il soit encore un .cbr (ou un .pdf) ou déjà converti.
         // Un dossier nommé « X.cbz » reste un dossier.
@@ -975,6 +1125,7 @@ export class LibraryFiles {
             );
         await this.convertFiles(
             (await archivesOfGroup()).map((archive) => archive.fullPath),
+            library,
         );
         const files: FileInfo[] = [];
         for (const archive of await archivesOfGroup()) {
@@ -987,7 +1138,12 @@ export class LibraryFiles {
             ) {
                 continue;
             }
-            files.push(await this.infoOf(library.path, archive.fullPath));
+            try {
+                files.push(await this.infoOf(library.path, archive.fullPath));
+            } catch (error) {
+                // Archive déballée (puis supprimée) pendant la lecture.
+                if (await exists(archive.fullPath)) throw error;
+            }
         }
         return files;
     };
@@ -1031,6 +1187,11 @@ export class LibraryFiles {
         const folders = new Set<string>();
         // Réglages choisis pour les dossiers de brouillons publiés.
         const drafts = draftSettingsOf(this.db, libraryId);
+        // Tomes de brouillon à ne pas publier : laissés où ils sont.
+        const skipped = new Set(
+            [...drafts.values()].flatMap((d) => parseSkipped(d.skipped)),
+        );
+        paths = paths.filter((p) => !(isDraft(p) && skipped.has(p)));
         // Séries des tomes publiés déplacés : statut, mode de lecture et
         // listes, reportés sur leur nouvelle série.
         const previous = new Map(

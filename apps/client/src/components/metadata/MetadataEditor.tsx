@@ -29,6 +29,8 @@ import { notifications } from '@mantine/notifications';
 import {
     IconArrowBackUp,
     IconArrowRight,
+    IconArrowsSort,
+    IconBan,
     IconCheck,
     IconCopy,
     IconDots,
@@ -54,6 +56,7 @@ import {
     classify,
     groupSortKey,
     parsePeriod,
+    parseVolumeFileName,
     periodText,
     publicationPathOf,
     sourceUrl,
@@ -105,6 +108,8 @@ import {
     type SeriesField,
     type SeriesStatus,
     type SheetValues,
+    VOLUME_SORTS,
+    type VolumeSort,
     applySheetValues,
     autoFillValues,
     changesOf,
@@ -126,10 +131,21 @@ import {
     setVolumeKind,
     sharedTargets,
     sheetValues,
+    sortVolumes,
     targetLabel,
     volumeKindOf,
 } from './editing';
 import { type FoundSeries, loadFound, sitesFor } from './onlineSheets';
+
+/** Tri des tomes choisi, gardé sur l'appareil. */
+const SORT_KEY = 'bento:volumeSort';
+
+const storedSort = (): VolumeSort => {
+    const value = localStorage.getItem(SORT_KEY);
+    return VOLUME_SORTS.some((s) => s.value === value)
+        ? (value as VolumeSort)
+        : 'file';
+};
 
 export type EditorVolume = EditableVolume & {
     /** Adresse de la couverture du tome. */
@@ -139,6 +155,8 @@ export type EditorVolume = EditableVolume & {
     pageCount?: number;
     /** Taille du fichier, en octets (taille totale de la série). */
     size?: number;
+    /** Date du fichier (ms). */
+    modifiedAt?: number;
 };
 
 type Report = { color: string; lines: string[] };
@@ -285,62 +303,171 @@ const FIELD_COLUMNS = [
  * copier.
  */
 const FileName = ({
-    name,
+    volume,
     short,
     target,
+    replaces,
+    skipped,
 }: {
-    name: string;
+    volume: EditorVolume;
     short: string;
     /** Emplacement après publication (chemin complet). */
     target?: string;
-}) => (
-    <Popover position="bottom-start" withArrow shadow="md" width={320}>
-        <Popover.Target>
-            <UnstyledButton
-                aria-label={`Nom du fichier : ${name}`}
-                style={{ display: 'block', maxWidth: '100%' }}
-            >
-                <Text size="sm" truncate="end">
-                    {short}
-                </Text>
-            </UnstyledButton>
-        </Popover.Target>
-        <Popover.Dropdown>
-            <Stack gap="xs">
-                <Text size="xs" style={{ wordBreak: 'break-all' }}>
-                    {name}
-                </Text>
-                {target && target !== name && (
-                    <Text
-                        size="xs"
-                        c="dimmed"
-                        style={{ wordBreak: 'break-all' }}
-                    >
-                        Deviendra : {target}
+    /** Tome publié que la publication remplacerait. */
+    replaces?: string;
+    skipped: boolean;
+}) => {
+    const { name } = volume;
+    const folder = volume.path.includes('/')
+        ? volume.path.slice(0, volume.path.lastIndexOf('/'))
+        : null;
+    const fromName = fileNameLabel(name);
+    const hasComicInfo = Object.keys(volume.comicInfo).length > 0;
+    const pages = volume.pageCount ?? 0;
+    const lines: [string, string][] = [
+        ...(volume.size
+            ? [
+                  [
+                      'Taille',
+                      formatSize(volume.size) +
+                          (pages
+                              ? ` · ${pages} pages (${formatSize(volume.size / pages)} par page)`
+                              : ''),
+                  ] as [string, string],
+              ]
+            : []),
+        ...(volume.modifiedAt
+            ? [
+                  ['Fichier du', FILE_DATE.format(volume.modifiedAt)] as [
+                      string,
+                      string,
+                  ],
+              ]
+            : []),
+        ...(folder ? [['Dossier', folder] as [string, string]] : []),
+        ['Lu dans le nom', fromName ?? 'ni numéro ni année'],
+        [
+            'ComicInfo',
+            hasComicInfo
+                ? 'présent dans le fichier'
+                : 'absent : rien d’enregistré pour l’instant',
+        ],
+        ...(replaces ? [['Remplacera', replaces] as [string, string]] : []),
+        ...(skipped
+            ? [['Publication', 'ne sera pas publié'] as [string, string]]
+            : []),
+    ];
+    return (
+        <Popover position="bottom-start" withArrow shadow="md" width={360}>
+            <Popover.Target>
+                <UnstyledButton
+                    aria-label={`Nom du fichier : ${name}`}
+                    style={{ display: 'block', maxWidth: '100%' }}
+                >
+                    <Text size="sm" truncate="end">
+                        {short}
                     </Text>
-                )}
-                <CopyButton value={name}>
-                    {({ copied, copy }) => (
-                        <Button
-                            size="compact-xs"
-                            variant="light"
-                            leftSection={
-                                copied ? (
-                                    <IconCheck size={12} />
-                                ) : (
-                                    <IconCopy size={12} />
-                                )
-                            }
-                            onClick={copy}
+                </UnstyledButton>
+            </Popover.Target>
+            <Popover.Dropdown>
+                <Stack gap="xs">
+                    <Group gap="sm" align="flex-start" wrap="nowrap">
+                        {volume.cover && (
+                            <Image
+                                src={volume.cover}
+                                w={64}
+                                h={96}
+                                fit="cover"
+                                radius="xs"
+                                alt=""
+                                style={{ flexShrink: 0 }}
+                            />
+                        )}
+                        <Text
+                            size="xs"
+                            fw={500}
+                            style={{ wordBreak: 'break-all' }}
                         >
-                            {copied ? 'Copié' : 'Copier'}
-                        </Button>
+                            {name}
+                        </Text>
+                    </Group>
+                    {target && target !== volume.path && (
+                        <Text size="xs" style={{ wordBreak: 'break-all' }}>
+                            <Text span size="xs" c="dimmed">
+                                Deviendra :{' '}
+                            </Text>
+                            {target}
+                        </Text>
                     )}
-                </CopyButton>
-            </Stack>
-        </Popover.Dropdown>
-    </Popover>
-);
+                    <Stack gap={2}>
+                        {lines.map(([label, value]) => (
+                            <Text
+                                key={label}
+                                size="xs"
+                                style={{ wordBreak: 'break-word' }}
+                            >
+                                <Text span size="xs" c="dimmed">
+                                    {label} :{' '}
+                                </Text>
+                                {value}
+                            </Text>
+                        ))}
+                        {volume.error && (
+                            <Text size="xs" c="red">
+                                {volume.error}
+                            </Text>
+                        )}
+                    </Stack>
+                    <CopyButton value={name}>
+                        {({ copied, copy }) => (
+                            <Button
+                                size="compact-xs"
+                                variant="light"
+                                leftSection={
+                                    copied ? (
+                                        <IconCheck size={12} />
+                                    ) : (
+                                        <IconCopy size={12} />
+                                    )
+                                }
+                                onClick={copy}
+                            >
+                                {copied ? 'Copié' : 'Copier le nom'}
+                            </Button>
+                        )}
+                    </CopyButton>
+                </Stack>
+            </Popover.Dropdown>
+        </Popover>
+    );
+};
+
+/** Date d'un fichier : « 11 déc. 2026, 11:19 ». */
+const FILE_DATE = new Intl.DateTimeFormat('fr-FR', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+});
+
+/**
+ * Ce que le nom du fichier donne (« Gantz · tome 12 · 2019 ») ; null s'il
+ * n'y a ni numéro ni année.
+ */
+const fileNameLabel = (name: string) => {
+    const parsed = parseVolumeFileName(name.replace(/\.[^.]+$/, ''));
+    if (!parsed.number && !parsed.year) return null;
+    return [
+        parsed.series,
+        parsed.group,
+        parsed.number &&
+            (parsed.kind && parsed.kind !== 'volume'
+                ? `${VOLUME_KIND_LABELS[parsed.kind].toLowerCase()} ${parsed.number}`
+                : `tome ${parsed.number}`),
+        parsed.title && `« ${parsed.title} »`,
+        parsed.year,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+};
 
 export const MetadataEditor = ({
     libraryId,
@@ -357,6 +484,7 @@ export const MetadataEditor = ({
     next,
     menu,
     existingSeriesId,
+    skip,
 }: {
     libraryId: number;
     kind: 'manga' | 'comics';
@@ -421,6 +549,11 @@ export const MetadataEditor = ({
      * « ⋯ » de la barre, après « Compresser… ».
      */
     menu?: ReactNode;
+    /**
+     * Brouillons : tomes à ne pas publier (ils restent dans le brouillon),
+     * enregistrés dès le clic.
+     */
+    skip?: { paths: string[]; save: (paths: string[]) => Promise<unknown> };
 }) => {
     // Contenu des données reçues : le parent peut recréer la liste à chaque
     // rendu, seule une vraie nouveauté (enregistrement) doit tout reprendre.
@@ -430,6 +563,19 @@ export const MetadataEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const readable = useMemo(() => volumes.filter((v) => !v.error), [dataKey]);
     const paths = readable.map((v) => v.path);
+    // Ordre des tomes (choisi, gardé sur l'appareil) : calculé au choix et à
+    // chaque nouvelle donnée, pas pendant la saisie (la ligne sauterait).
+    const [sortBy, setSortBy] = useState<VolumeSort>(storedSort);
+    // Tomes à ne pas publier : laissés de côté par « Publier » et ses
+    // vérifications (numéro, doublons, tomes remplacés).
+    const skipKey = JSON.stringify(skip?.paths ?? []);
+    const [skipped, setSkipped] = useState(
+        () => new Set<string>(skip?.paths ?? []),
+    );
+    useEffect(
+        () => setSkipped(new Set<string>(JSON.parse(skipKey) as string[])),
+        [skipKey],
+    );
     // Brouillons : numéros des tomes qui n'en ont pas lus dans les noms de
     // fichiers dès l'ouverture (à relire, puis enregistrer).
     const startEdits = (list: EditorVolume[]) =>
@@ -440,6 +586,25 @@ export const MetadataEditor = ({
     // État affiché, lu après une attente (remplissage des tomes).
     const editsRef = useRef(edits);
     editsRef.current = edits;
+    const [order, setOrder] = useState(() =>
+        sortVolumes(volumes, edits, sortBy),
+    );
+    useEffect(
+        () => setOrder(sortVolumes(volumes, editsRef.current, sortBy)),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [dataKey],
+    );
+    const sortVolumesBy = (by: VolumeSort) => {
+        setSortBy(by);
+        localStorage.setItem(SORT_KEY, by);
+        setOrder(sortVolumes(volumes, edits, by));
+    };
+    // Un tome arrivé depuis le dernier tri : à la fin.
+    const rank = new Map(order.map((path, index) => [path, index]));
+    const shownVolumes = [...volumes].sort(
+        (a, b) =>
+            (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity),
+    );
     // Modifications d'avant le choix d'une série existante (pour l'annuler),
     // et les réglages de Bento d'alors (format, âge, statut, mode).
     const beforeJoin = useRef<Edits>(undefined);
@@ -642,15 +807,16 @@ export const MetadataEditor = ({
         volume: v,
         target: publicationPathOf(edits[v.path] ?? {}) ?? null,
     }));
-    const toMove = destinations.filter(
+    const publishable = destinations.filter((d) => !skipped.has(d.volume.path));
+    const toMove = publishable.filter(
         (d) => d.target && d.target !== d.volume.path,
     );
-    const incomplete = destinations.filter((d) => !d.target).length;
+    const incomplete = publishable.filter((d) => !d.target).length;
     // Deux tomes de même numéro (même série, même type, même groupe), quelle
     // que soit leur année : la publication en mettrait deux à la même place
     // dans la série (ou l'un écraserait l'autre).
     const sameVolumeOf = new Map(
-        readable.map((v) => [
+        publishable.map(({ volume: v }) => [
             v.path,
             publicationPathOf({ ...(edits[v.path] ?? {}), Year: undefined }) ??
                 null,
@@ -659,7 +825,7 @@ export const MetadataEditor = ({
     const sharedVolumes = sharedTargets([...sameVolumeOf.values()]);
     // Tomes déjà publiés que la publication remplacerait.
     const replaced = replacedVolumes(
-        destinations.map((d) => ({ path: d.volume.path, target: d.target })),
+        publishable.map((d) => ({ path: d.volume.path, target: d.target })),
         joinedSeries?.files ?? [],
     );
     const replacedToMove = toMove.filter((d) => replaced.has(d.volume.path));
@@ -1074,6 +1240,22 @@ export const MetadataEditor = ({
         }
     };
 
+    /** Tome à publier ou non (enregistré tout de suite). */
+    const toggleSkipped = async (path: string) => {
+        if (!skip) return;
+        const before = skipped;
+        const next = new Set(skipped);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        setSkipped(next);
+        try {
+            await skip.save([...next]);
+        } catch (e) {
+            setSkipped(before);
+            setReport({ color: 'red', lines: [(e as Error).message] });
+        }
+    };
+
     const publishReason = formatMissing
         ? 'Choisis d’abord le format de la série'
         : shared.size > 0
@@ -1081,9 +1263,11 @@ export const MetadataEditor = ({
           : changes.length > 0
             ? 'Enregistre d’abord les modifications'
             : toMove.length === 0
-              ? incomplete > 0
-                  ? `Série et numéro requis (${incomplete} tome(s) incomplet(s))`
-                  : 'Tous les tomes sont déjà à leur place'
+              ? publishable.length === 0 && readable.length > 0
+                  ? 'Tous les tomes sont à ne pas publier'
+                  : incomplete > 0
+                    ? `Série et numéro requis (${incomplete} tome(s) incomplet(s))`
+                    : 'Tous les tomes sont déjà à leur place'
               : undefined;
 
     return (
@@ -1700,6 +1884,42 @@ export const MetadataEditor = ({
                 une pour les champs, de largeur fixe : un nom long ne décale
                 rien. */}
             <Stack gap={0}>
+                <Group justify="flex-end" pb={4}>
+                    <Menu position="bottom-end" withinPortal>
+                        <Menu.Target>
+                            <Button
+                                variant="subtle"
+                                color="gray"
+                                size="compact-sm"
+                                leftSection={<IconArrowsSort size={14} />}
+                                title="Trier les tomes (cliquer de nouveau pour retrier après une saisie)"
+                            >
+                                Trier :{' '}
+                                {
+                                    VOLUME_SORTS.find((s) => s.value === sortBy)
+                                        ?.label
+                                }
+                            </Button>
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                            {VOLUME_SORTS.map((option) => (
+                                <Menu.Item
+                                    key={option.value}
+                                    leftSection={
+                                        option.value === sortBy ? (
+                                            <IconCheck size={14} />
+                                        ) : (
+                                            <Box w={14} />
+                                        )
+                                    }
+                                    onClick={() => sortVolumesBy(option.value)}
+                                >
+                                    {option.label}
+                                </Menu.Item>
+                            ))}
+                        </Menu.Dropdown>
+                    </Menu>
+                </Group>
                 <Group gap="sm" wrap="nowrap" px="xs" pb={4} visibleFrom="sm">
                     <Box w={40} style={{ flexShrink: 0 }} />
                     <Grid columns={24} gutter="xs" style={{ flex: 1 }}>
@@ -1712,7 +1932,7 @@ export const MetadataEditor = ({
                         ))}
                     </Grid>
                 </Group>
-                {volumes.map((volume) => {
+                {shownVolumes.map((volume) => {
                     const info: ComicInfo = edits[volume.path] ?? {};
                     const target = destinations.find(
                         (d) => d.volume.path === volume.path,
@@ -1724,6 +1944,7 @@ export const MetadataEditor = ({
                         setEdits((current) =>
                             setVolumeField(current, volume.path, field, value),
                         );
+                    const isSkipped = skipped.has(volume.path);
                     return (
                         <Group
                             key={volume.path}
@@ -1737,7 +1958,13 @@ export const MetadataEditor = ({
                                     '1px solid var(--mantine-color-default-border)',
                             }}
                         >
-                            <Box w={40} style={{ flexShrink: 0 }}>
+                            <Box
+                                w={40}
+                                style={{
+                                    flexShrink: 0,
+                                    opacity: isSkipped ? 0.4 : undefined,
+                                }}
+                            >
                                 {volume.cover && (
                                     <Image
                                         src={volume.cover}
@@ -1769,8 +1996,12 @@ export const MetadataEditor = ({
                                             }}
                                         >
                                             <FileName
-                                                name={volume.name}
+                                                volume={volume}
                                                 target={target ?? undefined}
+                                                replaces={replaced.get(
+                                                    volume.path,
+                                                )}
+                                                skipped={isSkipped}
                                                 short={
                                                     shortNames.get(
                                                         volume.path,
@@ -1789,6 +2020,19 @@ export const MetadataEditor = ({
                                                 }}
                                             >
                                                 {volume.error}
+                                            </Text>
+                                        ) : isSkipped ? (
+                                            <Text
+                                                size="xs"
+                                                c="dimmed"
+                                                truncate="end"
+                                                style={{
+                                                    flex: '0 1 auto',
+                                                    minWidth: 0,
+                                                }}
+                                            >
+                                                Pas publié : reste dans le
+                                                brouillon
                                             </Text>
                                         ) : (
                                             <Text
@@ -1824,20 +2068,56 @@ export const MetadataEditor = ({
                                             </Text>
                                         )}
                                     </Group>
-                                    {canPreview(volume) && (
-                                        <Tooltip label="Aperçu de lecture">
-                                            <ActionIcon
-                                                variant="subtle"
-                                                color="gray"
-                                                aria-label={`Aperçu de ${volume.name}`}
-                                                onClick={() =>
-                                                    setPreview(volume)
-                                                }
-                                            >
-                                                <IconEye size={16} />
-                                            </ActionIcon>
-                                        </Tooltip>
-                                    )}
+                                    <Group gap={0} wrap="nowrap">
+                                        {skip &&
+                                            !volume.error &&
+                                            (readable.length > 1 ||
+                                                isSkipped) && (
+                                                <Tooltip
+                                                    label={
+                                                        isSkipped
+                                                            ? 'Publier ce tome'
+                                                            : 'Ne pas publier ce tome'
+                                                    }
+                                                >
+                                                    <ActionIcon
+                                                        variant={
+                                                            isSkipped
+                                                                ? 'light'
+                                                                : 'subtle'
+                                                        }
+                                                        color={
+                                                            isSkipped
+                                                                ? 'orange'
+                                                                : 'gray'
+                                                        }
+                                                        aria-pressed={isSkipped}
+                                                        aria-label={`Ne pas publier ${volume.name}`}
+                                                        onClick={() =>
+                                                            void toggleSkipped(
+                                                                volume.path,
+                                                            )
+                                                        }
+                                                    >
+                                                        <IconBan size={16} />
+                                                    </ActionIcon>
+                                                </Tooltip>
+                                            )}
+                                        {canPreview(volume) && (
+                                            <Tooltip label="Aperçu de lecture">
+                                                <ActionIcon
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    aria-label={`Aperçu de ${volume.name}`}
+                                                    onClick={() =>
+                                                        setPreview(volume)
+                                                    }
+                                                >
+                                                    <IconEye size={16} />
+                                                </ActionIcon>
+                                            </Tooltip>
+                                        )}
+                                    </Group>
                                 </Group>
                                 <Grid columns={24} gutter="xs">
                                     <Grid.Col span={FIELD_COLUMNS[0].span}>

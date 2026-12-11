@@ -1,0 +1,1 @@
+ALTER TABLE `draft_statuses` ADD `skipped` text;

@@ -13,11 +13,14 @@ export const guessSeriesName = (folderOrFile: string) => {
     // Équipe, année, qualité : entre crochets ou parenthèses.
     name = name.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ');
     name = name.replace(/[._]+/g, ' ');
-    // Le numéro du tome, et ce qui le suit (« T01 - Titre »).
+    // Le numéro du tome ou des chapitres, et ce qui le suit (« T01 -
+    // Titre », « Chp001-267 »).
     name = name.replace(
-        /(?:^|[\s-])(?:t|tome|tomes|vol|volume|v|#|n°)\s*\d+.*$/i,
+        /(?:^|[\s-])(?:t|tome|tomes|vol|volume|v|#|n°|ch|chp|chap|chapitres?)\s*\d+.*$/i,
         '',
     );
+    // Le format, et ce qui le suit (« CBZ FR-Team »).
+    name = name.replace(/(?:^|\s)(?:cbz|cbr|pdf|epub)(?:\s.*)?$/i, '');
     // Un numéro seul à la fin (« Gantz 03 »).
     name = name.replace(/\s+\d+(?:\s*-\s*\d+)?\s*$/, '');
     return name

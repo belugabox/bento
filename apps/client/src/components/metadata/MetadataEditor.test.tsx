@@ -321,6 +321,132 @@ describe('MetadataEditor', () => {
         expect(screen.getByText('2 tome(s) publié(s).')).toBeTruthy();
     });
 
+    it('leaves out the volumes not to publish, even with the same number', async () => {
+        mockServer();
+        const save = vi.fn().mockResolvedValue({});
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes().map((v) => ({
+                        ...v,
+                        comicInfo: { Series: 'Gantz', Number: '1' },
+                    }))}
+                    skip={{ paths: [], save }}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        // Deux tomes n° 1 : publication bloquée.
+        expect(
+            screen.getAllByText('Même numéro qu’un autre tome'),
+        ).toHaveLength(2);
+        const skip = screen.getByRole('button', {
+            name: 'Ne pas publier Gantz T02 (2017).cbz',
+        });
+        expect(skip.getAttribute('aria-pressed')).toBe('false');
+
+        await act(async () => {
+            fireEvent.click(skip);
+        });
+
+        expect(save).toHaveBeenCalledWith([
+            '_draft/Gantz/Gantz T02 (2017).cbz',
+        ]);
+        expect(skip.getAttribute('aria-pressed')).toBe('true');
+        expect(
+            screen.getByText('Pas publié : reste dans le brouillon'),
+        ).toBeTruthy();
+        expect(screen.queryByText('Même numéro qu’un autre tome')).toBeNull();
+        await act(async () => {
+            fireEvent.click(
+                screen.getByRole('button', { name: /Publier \(1\)/ }),
+            );
+        });
+        await waitFor(() =>
+            expect(requests).toEqual([
+                [
+                    'POST',
+                    '/api/libraries/1/files/publish',
+                    { paths: ['_draft/Gantz/Gantz T01 (2017).cbz'] },
+                ],
+            ]),
+        );
+    });
+
+    it('says so when every volume is not to publish, and undoes a failed choice', async () => {
+        const save = vi.fn().mockRejectedValue(new Error('Hors ligne'));
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes().map((v, i) => ({
+                        ...v,
+                        comicInfo: { Series: 'Gantz', Number: String(i + 1) },
+                    }))}
+                    skip={{
+                        paths: volumes().map((v) => v.path),
+                        save,
+                    }}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        expect(
+            screen
+                .getByRole('button', { name: /Publier/ })
+                .getAttribute('title'),
+        ).toBe('Tous les tomes sont à ne pas publier');
+
+        const skip = screen.getByRole('button', {
+            name: 'Ne pas publier Gantz T01 (2017).cbz',
+        });
+        await act(async () => {
+            fireEvent.click(skip);
+        });
+
+        expect(await screen.findByText('Hors ligne')).toBeTruthy();
+        expect(skip.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('sorts the volumes by number when asked, and remembers it', async () => {
+        localStorage.removeItem('bento:volumeSort');
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes().map((v, i) => ({
+                        ...v,
+                        comicInfo: { Series: 'Gantz', Number: String(2 - i) },
+                    }))}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        const shown = () =>
+            screen
+                .getAllByLabelText(/^Numéro de /)
+                .map((input) => (input as HTMLInputElement).value);
+        expect(shown()).toEqual(['2', '1']);
+
+        fireEvent.click(
+            screen.getByRole('button', { name: /Trier : Nom du fichier/ }),
+        );
+        fireEvent.click(
+            await screen.findByRole('menuitem', { name: 'Numéro' }),
+        );
+
+        expect(shown()).toEqual(['1', '2']);
+        expect(localStorage.getItem('bento:volumeSort')).toBe('number');
+        localStorage.removeItem('bento:volumeSort');
+    });
+
     it('waits for the changes to be saved before publishing', () => {
         render(<Editor />);
 
@@ -866,6 +992,9 @@ describe('MetadataEditor', () => {
                             StoryArc: `Part ${i + 1}`,
                         },
                         cover: null,
+                        size: 30 * 1024 * 1024,
+                        pageCount: 10,
+                        modifiedAt: new Date(2026, 11, 11, 11, 19).getTime(),
                     }))}
                     onChanged={() => {}}
                 />
@@ -877,10 +1006,24 @@ describe('MetadataEditor', () => {
         expect(file.textContent).toBe('(Part 2) - Or T01 (2016)');
         fireEvent.click(file);
         expect(await screen.findByText(names[1]!)).toBeTruthy();
+        // Chaque ligne : son libellé, puis la valeur.
+        const line = (label: string) =>
+            [...document.querySelectorAll('p')]
+                .map((p) => p.textContent ?? '')
+                .find((text) => text.startsWith(`${label} :`));
+        expect(line('Deviendra')).toBe(
+            'Deviendra : Pokémon/Pokémon - Part 2 #01.cbz',
+        );
+        expect(line('Taille')).toBe(
+            'Taille : 30 Mo · 10 pages (3 Mo par page)',
+        );
+        expect(line('Fichier du')).toMatch(/^Fichier du : 11 déc\. 2026/);
+        expect(line('Dossier')).toBe('Dossier : _draft/P');
+        expect(line('Lu dans le nom')).toMatch(/tome 1 · 2016$/);
+        expect(line('ComicInfo')).toBe('ComicInfo : présent dans le fichier');
         expect(
-            screen.getByText('Deviendra : Pokémon/Pokémon - Part 2 #01.cbz'),
+            screen.getByRole('button', { name: 'Copier le nom' }),
         ).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Copier' })).toBeTruthy();
     });
 
     it('requires a format, and keeps the exact age in Bento', async () => {

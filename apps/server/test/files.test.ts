@@ -170,6 +170,7 @@ describe('drafts', () => {
                 rating: null,
                 coverUpdatedAt: null,
                 archivedAt: null,
+                skipped: [],
                 autoFill: false,
                 completeness: null,
             },
@@ -194,6 +195,7 @@ describe('drafts', () => {
                 rating: null,
                 coverUpdatedAt: null,
                 archivedAt: null,
+                skipped: [],
                 autoFill: false,
                 completeness: expect.objectContaining({ percent: 0 }),
             },
@@ -221,6 +223,7 @@ describe('drafts', () => {
                 rating: null,
                 coverUpdatedAt: null,
                 archivedAt: null,
+                skipped: [],
                 autoFill: false,
                 completeness: null,
             },
@@ -616,7 +619,72 @@ describe('publishing', () => {
             coverUpdatedAt: null,
             archivedAt: null,
             kept: null,
+            skipped: null,
         });
+    });
+
+    it('leaves the volumes not to publish in the draft', async () => {
+        for (const n of ['1', '2', '3']) {
+            await writeCbz(ctx.file(`_draft/Gantz/T0${n}.cbz`), {
+                comicInfo: info('Gantz', n),
+            });
+        }
+        const set = await call(`/libraries/${ctx.library.id}/drafts/skipped`, {
+            method: 'PUT',
+            json: {
+                folder: '_draft/Gantz',
+                paths: ['_draft/Gantz/T02.cbz', '_draft/Gantz/T02.cbz'],
+            },
+        });
+        expect(set.body).toEqual({ skipped: ['_draft/Gantz/T02.cbz'] });
+        expect(
+            (await call(`/libraries/${ctx.library.id}/drafts`)).body[0].skipped,
+        ).toEqual(['_draft/Gantz/T02.cbz']);
+
+        await formatDrafts(ctx);
+        // Envoyé quand même : le serveur le laisse aussi.
+        const { published } = await ctx.files.publish(ctx.library.id, [
+            '_draft/Gantz/T01.cbz',
+            '_draft/Gantz/T02.cbz',
+            '_draft/Gantz/T03.cbz',
+        ]);
+
+        expect(published.map((p) => p.from)).toEqual([
+            '_draft/Gantz/T01.cbz',
+            '_draft/Gantz/T03.cbz',
+        ]);
+        expect(await exists('_draft/Gantz/T02.cbz')).toBe(true);
+        expect(listSeries(ctx.db, ADMIN_VIEW)).toEqual([
+            expect.objectContaining({ name: 'Gantz', volumeCount: 2 }),
+        ]);
+        // Le brouillon reste, avec son tome ignoré.
+        const [draft] = (await call(`/libraries/${ctx.library.id}/drafts`))
+            .body;
+        expect(draft.files.map((f: { path: string }) => f.path)).toEqual([
+            '_draft/Gantz/T02.cbz',
+        ]);
+        expect(draft.skipped).toEqual(['_draft/Gantz/T02.cbz']);
+    });
+
+    it('takes only volumes of the draft as volumes not to publish', async () => {
+        await writeCbz(ctx.file('_draft/Gantz/T01.cbz'), {
+            comicInfo: info('Gantz', '1'),
+        });
+        const { status } = await call(
+            `/libraries/${ctx.library.id}/drafts/skipped`,
+            {
+                method: 'PUT',
+                json: { folder: '_draft/Gantz', paths: ['Gantz/T01.cbz'] },
+            },
+        );
+        expect(status).toBe(400);
+        // Plus aucun : la ligne de réglages disparaît.
+        expect(
+            ctx.files.setDraftSkipped(ctx.library.id, '_draft/Gantz', []),
+        ).toEqual([]);
+        expect(
+            (await call(`/libraries/${ctx.library.id}/drafts`)).body[0].skipped,
+        ).toEqual([]);
     });
 
     it('applies the reading mode and cover chosen on the draft folder', async () => {

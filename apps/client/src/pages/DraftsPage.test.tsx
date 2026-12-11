@@ -33,6 +33,7 @@ describe('DraftsPage', () => {
                 return respond([
                     {
                         folder: '_draft/Gantz',
+                        skipped: [],
                         files: [
                             {
                                 path: '_draft/Gantz/T01.cbz',
@@ -117,6 +118,7 @@ describe('DraftsPage', () => {
                 return respond([
                     {
                         folder: '_draft/Inuyashiki',
+                        skipped: [],
                         files: [
                             {
                                 path: '_draft/Inuyashiki/Tome 01.pdf',
@@ -154,6 +156,100 @@ describe('DraftsPage', () => {
         expect(folderReads).toBe(2);
     });
 
+    it('waits for an archive of volumes to be unpacked, then opens its new folder', async () => {
+        let folderReads = 0;
+        const requested: string[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+            const url = String(input);
+            if (url === '/api/libraries') {
+                return respond([{ id: 1, name: 'Mangas', type: 'manga' }]);
+            }
+            if (url === '/api/libraries/1/drafts') {
+                const folder =
+                    folderReads < 2
+                        ? '_draft/Omniscient.cbz'
+                        : '_draft/Omniscient';
+                return respond([
+                    {
+                        folder,
+                        skipped: [],
+                        files: [
+                            {
+                                path: `${folder}/x.cbz`,
+                                name: 'x.cbz',
+                                size: 10,
+                            },
+                        ],
+                    },
+                ]);
+            }
+            if (url.startsWith('/api/libraries/1/drafts/files?')) {
+                folderReads++;
+                requested.push(
+                    new URL(url, 'http://x').searchParams.get('folder')!,
+                );
+                return respond(
+                    folderReads === 1
+                        ? [
+                              {
+                                  path: '_draft/Omniscient.cbz',
+                                  name: 'Omniscient.cbz',
+                                  folder: '_draft',
+                                  size: 10,
+                                  draft: true,
+                                  pageCount: 0,
+                                  comicInfo: {},
+                                  error: 'Déballage : 3 / 12 archives (2,1 / 10,0 Go)',
+                                  converting: true,
+                                  unpacked: 0.21,
+                                  publicationPath: null,
+                              },
+                          ]
+                        : [
+                              {
+                                  path: '_draft/Omniscient/1. Arc.cbz',
+                                  name: '1. Arc.cbz',
+                                  folder: '_draft/Omniscient',
+                                  size: 10,
+                                  draft: true,
+                                  pageCount: 2,
+                                  comicInfo: {
+                                      Series: 'Omniscient',
+                                      Number: '1',
+                                  },
+                                  error: null,
+                                  publicationPath:
+                                      'Omniscient/Omniscient #01.cbz',
+                              },
+                          ],
+                );
+            }
+            throw new Error(`requête inattendue : ${url}`);
+        });
+
+        render(
+            <MantineProvider>
+                <MemoryRouter>
+                    <DraftsPage />
+                </MemoryRouter>
+            </MantineProvider>,
+        );
+        fireEvent.click(await screen.findByText('Omniscient.cbz'));
+
+        expect(await screen.findByText('Déballage des archives…')).toBeTruthy();
+        expect(
+            screen.getByText('Déballage : 3 / 12 archives (2,1 / 10,0 Go)'),
+        ).toBeTruthy();
+        // Relu tout seul ; le serveur rend le nouveau dossier, ouvert à sa
+        // place.
+        expect(
+            await screen.findByText('→ #01', undefined, { timeout: 5000 }),
+        ).toBeTruthy();
+        await vi.waitFor(() =>
+            expect(requested.at(-1)).toBe('_draft/Omniscient'),
+        );
+    });
+
     it('keeps archived drafts under a folded list, opened from the address', async () => {
         const archived: Record<string, boolean> = { '_draft/Spirale': true };
         const sent: unknown[] = [];
@@ -163,6 +259,7 @@ describe('DraftsPage', () => {
                 { path: `_draft/${name}/T01.cbz`, name: 'T01.cbz', size: 10 },
             ],
             archivedAt: archived[`_draft/${name}`] ? 1700000000000 : null,
+            skipped: [],
         });
         vi.spyOn(globalThis, 'fetch').mockImplementation(
             async (input, init) => {
@@ -262,6 +359,7 @@ describe('DraftsPage', () => {
                                           },
                                       ],
                                       archivedAt: null,
+                                      skipped: [],
                                   },
                               ],
                     );
@@ -314,6 +412,7 @@ describe('DraftsPage', () => {
             folder,
             files: [{ path: `${folder}/T.cbz`, name: 'T.cbz', size: 10 }],
             archivedAt: null,
+            skipped: [],
             seriesName,
             mergeKey: seriesName.toLowerCase(),
         });
