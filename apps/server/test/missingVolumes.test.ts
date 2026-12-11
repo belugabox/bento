@@ -125,7 +125,7 @@ describe('missing volumes', () => {
         expect(volumesStatus(blacksad, [bdt(7)]).missing).toEqual([7]);
     });
 
-    it('counts the in-between volumes of Bento among the published ones', () => {
+    it('counts a volume numbered 1.5 as a volume of its own', () => {
         // Ghost in the Shell : tomes 1, 1.5 et 2, trois parus.
         const ghost = [volume('1'), volume('1.5'), volume('2')];
         expect(volumesStatus(ghost, [mn(3)]).missing).toEqual([]);
