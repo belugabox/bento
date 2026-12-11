@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0](https://github.com/belugabox/bento/compare/v1.5.0...v1.6.0) (2026-12-11)
+
+
+### Nouveautés
+
+* admin area and Découvrir follow-ups ([bbca6cf](https://github.com/belugabox/bento/commit/bbca6cf9b9d5431cb1955691aa35ef2cf246b129))
+* **admin:** admin area with a to-do dashboard, a System page and admin search ([ea5ecbd](https://github.com/belugabox/bento/commit/ea5ecbd7bc811f63880b5feead70eee18132b032))
+* **discover:** one card per series, filters and sort, summaries, authors of the family ([7a2abf9](https://github.com/belugabox/bento/commit/7a2abf949afab6a19906491d65f2a80f441852fe))
+
 ## [1.5.0](https://github.com/belugabox/bento/compare/v1.4.1...v1.5.0) (2026-12-11)
 
 
