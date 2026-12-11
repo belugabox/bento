@@ -321,6 +321,98 @@ describe('MetadataEditor', () => {
         expect(screen.getByText('2 tome(s) publié(s).')).toBeTruthy();
     });
 
+    it('leaves out the volumes not to publish, even with the same number', async () => {
+        mockServer();
+        const save = vi.fn().mockResolvedValue({});
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes().map((v) => ({
+                        ...v,
+                        comicInfo: { Series: 'Gantz', Number: '1' },
+                    }))}
+                    skip={{ paths: [], save }}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        // Deux tomes n° 1 : publication bloquée.
+        expect(
+            screen.getAllByText('Même numéro qu’un autre tome'),
+        ).toHaveLength(2);
+        const skip = screen.getByRole('button', {
+            name: 'Ne pas publier Gantz T02 (2017).cbz',
+        });
+        expect(skip.getAttribute('aria-pressed')).toBe('false');
+
+        await act(async () => {
+            fireEvent.click(skip);
+        });
+
+        expect(save).toHaveBeenCalledWith([
+            '_draft/Gantz/Gantz T02 (2017).cbz',
+        ]);
+        expect(skip.getAttribute('aria-pressed')).toBe('true');
+        expect(
+            screen.getByText('Pas publié : reste dans le brouillon'),
+        ).toBeTruthy();
+        expect(screen.queryByText('Même numéro qu’un autre tome')).toBeNull();
+        await act(async () => {
+            fireEvent.click(
+                screen.getByRole('button', { name: /Publier \(1\)/ }),
+            );
+        });
+        await waitFor(() =>
+            expect(requests).toEqual([
+                [
+                    'POST',
+                    '/api/libraries/1/files/publish',
+                    { paths: ['_draft/Gantz/Gantz T01 (2017).cbz'] },
+                ],
+            ]),
+        );
+    });
+
+    it('says so when every volume is not to publish, and undoes a failed choice', async () => {
+        const save = vi.fn().mockRejectedValue(new Error('Hors ligne'));
+        render(
+            <MantineProvider>
+                <MetadataEditor
+                    libraryId={1}
+                    kind="manga"
+                    mode="drafts"
+                    volumes={volumes().map((v, i) => ({
+                        ...v,
+                        comicInfo: { Series: 'Gantz', Number: String(i + 1) },
+                    }))}
+                    skip={{
+                        paths: volumes().map((v) => v.path),
+                        save,
+                    }}
+                    onChanged={() => {}}
+                />
+            </MantineProvider>,
+        );
+        expect(
+            screen
+                .getByRole('button', { name: /Publier/ })
+                .getAttribute('title'),
+        ).toBe('Tous les tomes sont à ne pas publier');
+
+        const skip = screen.getByRole('button', {
+            name: 'Ne pas publier Gantz T01 (2017).cbz',
+        });
+        await act(async () => {
+            fireEvent.click(skip);
+        });
+
+        expect(await screen.findByText('Hors ligne')).toBeTruthy();
+        expect(skip.getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('waits for the changes to be saved before publishing', () => {
         render(<Editor />);
 

@@ -29,6 +29,7 @@ import { notifications } from '@mantine/notifications';
 import {
     IconArrowBackUp,
     IconArrowRight,
+    IconBan,
     IconCheck,
     IconCopy,
     IconDots,
@@ -357,6 +358,7 @@ export const MetadataEditor = ({
     next,
     menu,
     existingSeriesId,
+    skip,
 }: {
     libraryId: number;
     kind: 'manga' | 'comics';
@@ -421,6 +423,11 @@ export const MetadataEditor = ({
      * « ⋯ » de la barre, après « Compresser… ».
      */
     menu?: ReactNode;
+    /**
+     * Brouillons : tomes à ne pas publier (ils restent dans le brouillon),
+     * enregistrés dès le clic.
+     */
+    skip?: { paths: string[]; save: (paths: string[]) => Promise<unknown> };
 }) => {
     // Contenu des données reçues : le parent peut recréer la liste à chaque
     // rendu, seule une vraie nouveauté (enregistrement) doit tout reprendre.
@@ -430,6 +437,16 @@ export const MetadataEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const readable = useMemo(() => volumes.filter((v) => !v.error), [dataKey]);
     const paths = readable.map((v) => v.path);
+    // Tomes à ne pas publier : laissés de côté par « Publier » et ses
+    // vérifications (numéro, doublons, tomes remplacés).
+    const skipKey = JSON.stringify(skip?.paths ?? []);
+    const [skipped, setSkipped] = useState(
+        () => new Set<string>(skip?.paths ?? []),
+    );
+    useEffect(
+        () => setSkipped(new Set<string>(JSON.parse(skipKey) as string[])),
+        [skipKey],
+    );
     // Brouillons : numéros des tomes qui n'en ont pas lus dans les noms de
     // fichiers dès l'ouverture (à relire, puis enregistrer).
     const startEdits = (list: EditorVolume[]) =>
@@ -642,15 +659,16 @@ export const MetadataEditor = ({
         volume: v,
         target: publicationPathOf(edits[v.path] ?? {}) ?? null,
     }));
-    const toMove = destinations.filter(
+    const publishable = destinations.filter((d) => !skipped.has(d.volume.path));
+    const toMove = publishable.filter(
         (d) => d.target && d.target !== d.volume.path,
     );
-    const incomplete = destinations.filter((d) => !d.target).length;
+    const incomplete = publishable.filter((d) => !d.target).length;
     // Deux tomes de même numéro (même série, même type, même groupe), quelle
     // que soit leur année : la publication en mettrait deux à la même place
     // dans la série (ou l'un écraserait l'autre).
     const sameVolumeOf = new Map(
-        readable.map((v) => [
+        publishable.map(({ volume: v }) => [
             v.path,
             publicationPathOf({ ...(edits[v.path] ?? {}), Year: undefined }) ??
                 null,
@@ -659,7 +677,7 @@ export const MetadataEditor = ({
     const sharedVolumes = sharedTargets([...sameVolumeOf.values()]);
     // Tomes déjà publiés que la publication remplacerait.
     const replaced = replacedVolumes(
-        destinations.map((d) => ({ path: d.volume.path, target: d.target })),
+        publishable.map((d) => ({ path: d.volume.path, target: d.target })),
         joinedSeries?.files ?? [],
     );
     const replacedToMove = toMove.filter((d) => replaced.has(d.volume.path));
@@ -1074,6 +1092,22 @@ export const MetadataEditor = ({
         }
     };
 
+    /** Tome à publier ou non (enregistré tout de suite). */
+    const toggleSkipped = async (path: string) => {
+        if (!skip) return;
+        const before = skipped;
+        const next = new Set(skipped);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        setSkipped(next);
+        try {
+            await skip.save([...next]);
+        } catch (e) {
+            setSkipped(before);
+            setReport({ color: 'red', lines: [(e as Error).message] });
+        }
+    };
+
     const publishReason = formatMissing
         ? 'Choisis d’abord le format de la série'
         : shared.size > 0
@@ -1081,9 +1115,11 @@ export const MetadataEditor = ({
           : changes.length > 0
             ? 'Enregistre d’abord les modifications'
             : toMove.length === 0
-              ? incomplete > 0
-                  ? `Série et numéro requis (${incomplete} tome(s) incomplet(s))`
-                  : 'Tous les tomes sont déjà à leur place'
+              ? publishable.length === 0 && readable.length > 0
+                  ? 'Tous les tomes sont à ne pas publier'
+                  : incomplete > 0
+                    ? `Série et numéro requis (${incomplete} tome(s) incomplet(s))`
+                    : 'Tous les tomes sont déjà à leur place'
               : undefined;
 
     return (
@@ -1724,6 +1760,7 @@ export const MetadataEditor = ({
                         setEdits((current) =>
                             setVolumeField(current, volume.path, field, value),
                         );
+                    const isSkipped = skipped.has(volume.path);
                     return (
                         <Group
                             key={volume.path}
@@ -1737,7 +1774,13 @@ export const MetadataEditor = ({
                                     '1px solid var(--mantine-color-default-border)',
                             }}
                         >
-                            <Box w={40} style={{ flexShrink: 0 }}>
+                            <Box
+                                w={40}
+                                style={{
+                                    flexShrink: 0,
+                                    opacity: isSkipped ? 0.4 : undefined,
+                                }}
+                            >
                                 {volume.cover && (
                                     <Image
                                         src={volume.cover}
@@ -1790,6 +1833,19 @@ export const MetadataEditor = ({
                                             >
                                                 {volume.error}
                                             </Text>
+                                        ) : isSkipped ? (
+                                            <Text
+                                                size="xs"
+                                                c="dimmed"
+                                                truncate="end"
+                                                style={{
+                                                    flex: '0 1 auto',
+                                                    minWidth: 0,
+                                                }}
+                                            >
+                                                Pas publié : reste dans le
+                                                brouillon
+                                            </Text>
                                         ) : (
                                             <Text
                                                 size="xs"
@@ -1824,20 +1880,56 @@ export const MetadataEditor = ({
                                             </Text>
                                         )}
                                     </Group>
-                                    {canPreview(volume) && (
-                                        <Tooltip label="Aperçu de lecture">
-                                            <ActionIcon
-                                                variant="subtle"
-                                                color="gray"
-                                                aria-label={`Aperçu de ${volume.name}`}
-                                                onClick={() =>
-                                                    setPreview(volume)
-                                                }
-                                            >
-                                                <IconEye size={16} />
-                                            </ActionIcon>
-                                        </Tooltip>
-                                    )}
+                                    <Group gap={0} wrap="nowrap">
+                                        {skip &&
+                                            !volume.error &&
+                                            (readable.length > 1 ||
+                                                isSkipped) && (
+                                                <Tooltip
+                                                    label={
+                                                        isSkipped
+                                                            ? 'Publier ce tome'
+                                                            : 'Ne pas publier ce tome'
+                                                    }
+                                                >
+                                                    <ActionIcon
+                                                        variant={
+                                                            isSkipped
+                                                                ? 'light'
+                                                                : 'subtle'
+                                                        }
+                                                        color={
+                                                            isSkipped
+                                                                ? 'orange'
+                                                                : 'gray'
+                                                        }
+                                                        aria-pressed={isSkipped}
+                                                        aria-label={`Ne pas publier ${volume.name}`}
+                                                        onClick={() =>
+                                                            void toggleSkipped(
+                                                                volume.path,
+                                                            )
+                                                        }
+                                                    >
+                                                        <IconBan size={16} />
+                                                    </ActionIcon>
+                                                </Tooltip>
+                                            )}
+                                        {canPreview(volume) && (
+                                            <Tooltip label="Aperçu de lecture">
+                                                <ActionIcon
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    aria-label={`Aperçu de ${volume.name}`}
+                                                    onClick={() =>
+                                                        setPreview(volume)
+                                                    }
+                                                >
+                                                    <IconEye size={16} />
+                                                </ActionIcon>
+                                            </Tooltip>
+                                        )}
+                                    </Group>
                                 </Group>
                                 <Grid columns={24} gutter="xs">
                                     <Grid.Col span={FIELD_COLUMNS[0].span}>

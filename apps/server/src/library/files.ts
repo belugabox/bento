@@ -46,6 +46,7 @@ import {
     checkDraftFolder,
     deleteDraftSettings,
     draftSettingsOf,
+    parseSkipped,
     saveDraftSettings,
 } from './draftSettings';
 import { genreCatalog } from './genres';
@@ -573,6 +574,10 @@ export class LibraryFiles {
                 coverUpdatedAt: draft?.coverUpdatedAt ?? null,
                 // Mis de côté : liste repliée, pas compté en attente.
                 archivedAt: draft?.archivedAt ?? null,
+                // Tomes à ne pas publier (encore dans le dossier).
+                skipped: parseSkipped(draft?.skipped).filter((p) =>
+                    files.some((file) => file.path === p),
+                ),
                 autoFill: autoFill.has(folder),
                 // Comme l'éditeur l'affiche (« Fiche à 72 % ») ; null sans
                 // tome lisible.
@@ -941,6 +946,22 @@ export class LibraryFiles {
     };
 
     /**
+     * Tomes d'un dossier de brouillons à ne pas publier : ils restent dans
+     * le brouillon.
+     */
+    setDraftSkipped = (libraryId: number, folder: string, paths: string[]) => {
+        this.library(libraryId);
+        if (paths.some((p) => draftGroupOf(p) !== folder)) {
+            throw badRequest('Ce tome n’est pas dans ce brouillon');
+        }
+        const skipped = [...new Set(paths)].sort();
+        saveDraftSettings(this.db, libraryId, folder, {
+            skipped: skipped.length ? JSON.stringify(skipped) : null,
+        });
+        return skipped;
+    };
+
+    /**
      * Fichiers d'un dossier de brouillons, avec leur ComicInfo : les
      * archives de ce seul dossier sont lues (et les .cbr convertis).
      */
@@ -1031,6 +1052,11 @@ export class LibraryFiles {
         const folders = new Set<string>();
         // Réglages choisis pour les dossiers de brouillons publiés.
         const drafts = draftSettingsOf(this.db, libraryId);
+        // Tomes de brouillon à ne pas publier : laissés où ils sont.
+        const skipped = new Set(
+            [...drafts.values()].flatMap((d) => parseSkipped(d.skipped)),
+        );
+        paths = paths.filter((p) => !(isDraft(p) && skipped.has(p)));
         // Séries des tomes publiés déplacés : statut, mode de lecture et
         // listes, reportés sur leur nouvelle série.
         const previous = new Map(

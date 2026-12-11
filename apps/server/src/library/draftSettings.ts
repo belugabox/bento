@@ -17,6 +17,7 @@ export type DraftSettings = Pick<
     | 'coverUpdatedAt'
     | 'archivedAt'
     | 'kept'
+    | 'skipped'
 >;
 
 const NONE: DraftSettings = {
@@ -30,6 +31,20 @@ const NONE: DraftSettings = {
     coverUpdatedAt: null,
     archivedAt: null,
     kept: null,
+    skipped: null,
+};
+
+/** Tomes à ne pas publier d'un brouillon (chemins dans la bibliothèque). */
+export const parseSkipped = (text: string | null | undefined): string[] => {
+    if (!text) return [];
+    try {
+        const list: unknown = JSON.parse(text);
+        return Array.isArray(list)
+            ? list.filter((p): p is string => typeof p === 'string')
+            : [];
+    } catch {
+        return [];
+    }
 };
 
 /** Refuse un dossier hors de `_draft` (« _draft/../Gantz »). */

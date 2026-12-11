@@ -1031,6 +1031,28 @@ export const createApi = ({
                 return c.json({ readingMode: saved.readingMode });
             },
         )
+        // Tomes d'un brouillon à ne pas publier.
+        .put(
+            '/libraries/:id/drafts/skipped',
+            requireAdmin,
+            zValidator('param', idParam),
+            zValidator(
+                'json',
+                z.object({
+                    folder: z.string().min(1),
+                    paths: z.array(z.string().min(1)).max(1000),
+                }),
+            ),
+            (c) => {
+                const { folder, paths } = c.req.valid('json');
+                const skipped = files.setDraftSkipped(
+                    c.req.valid('param').id,
+                    folder,
+                    paths,
+                );
+                return c.json({ skipped });
+            },
+        )
         .put(
             '/libraries/:id/drafts/classification',
             requireAdmin,

@@ -48,6 +48,7 @@ import {
     setDraftClassification,
     setDraftCover,
     setDraftReadingMode,
+    setDraftSkipped,
     setDraftStatus,
 } from '@/services/api';
 import { useQuery } from '@/services/useQuery';
@@ -194,14 +195,17 @@ export const DraftsPage = () => {
             label={folderLabel(f.folder)}
             // Tomes d'une série déjà publiée : laquelle, et lesquels.
             description={
-                f.publishedName
+                (f.publishedName
                     ? [
                           `Nouveaux tomes de ${f.publishedName}`,
                           draftVolumesLabel(f.files.map((file) => file.name)),
                       ]
                           .filter(Boolean)
                           .join(' : ')
-                    : `${f.files.length} tome(s)`
+                    : `${f.files.length} tome(s)`) +
+                (f.skipped.length
+                    ? ` · ${f.skipped.length} à ne pas publier`
+                    : '')
             }
             // Fiche de la future série, comme dans l'éditeur (enregistrée).
             rightSection={
@@ -477,6 +481,18 @@ export const DraftsPage = () => {
                                                   ),
                                         }))}
                                         onChanged={reload}
+                                        skip={{
+                                            paths: draft?.skipped ?? [],
+                                            save: (paths) =>
+                                                setDraftSkipped(
+                                                    libraryId,
+                                                    selected,
+                                                    paths,
+                                                ).then(() => {
+                                                    drafts.reload();
+                                                    notifyDraftsChanged();
+                                                }),
+                                        }}
                                         menu={
                                             <>
                                                 <Menu.Item

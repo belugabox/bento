@@ -33,6 +33,7 @@ describe('DraftsPage', () => {
                 return respond([
                     {
                         folder: '_draft/Gantz',
+                        skipped: [],
                         files: [
                             {
                                 path: '_draft/Gantz/T01.cbz',
@@ -117,6 +118,7 @@ describe('DraftsPage', () => {
                 return respond([
                     {
                         folder: '_draft/Inuyashiki',
+                        skipped: [],
                         files: [
                             {
                                 path: '_draft/Inuyashiki/Tome 01.pdf',
@@ -163,6 +165,7 @@ describe('DraftsPage', () => {
                 { path: `_draft/${name}/T01.cbz`, name: 'T01.cbz', size: 10 },
             ],
             archivedAt: archived[`_draft/${name}`] ? 1700000000000 : null,
+            skipped: [],
         });
         vi.spyOn(globalThis, 'fetch').mockImplementation(
             async (input, init) => {
@@ -262,6 +265,7 @@ describe('DraftsPage', () => {
                                           },
                                       ],
                                       archivedAt: null,
+                                      skipped: [],
                                   },
                               ],
                     );
@@ -314,6 +318,7 @@ describe('DraftsPage', () => {
             folder,
             files: [{ path: `${folder}/T.cbz`, name: 'T.cbz', size: 10 }],
             archivedAt: null,
+            skipped: [],
             seriesName,
             mergeKey: seriesName.toLowerCase(),
         });
